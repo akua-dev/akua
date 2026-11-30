@@ -1,4 +1,4 @@
-import { Clock, Config, Effect, Fiber, Option, Schema, Stream } from 'effect';
+import { Clock, Config, Effect, Fiber, Option, Schema, SchemaTransformation, Stream } from 'effect';
 import { Command, Flag } from 'effect/cli';
 import { constant as discardError } from 'effect/Function';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
@@ -20,7 +20,11 @@ import { Invocation, respond } from './invocation';
 export const DEVELOPMENT_VERSION = '0.0.0-dev';
 
 const RELEASE_REPOSITORY = 'akua-dev/akua';
-const LATEST_RELEASE_URL = `https://api.github.com/repos/${RELEASE_REPOSITORY}/releases/latest`;
+/**
+ * GitHub answers this page with a redirect to the latest release's tag page.
+ * It is not the REST API, which allows only 60 unauthenticated requests an
+ * hour per IP address and so fails for anyone behind a shared egress address.
+ */
 const RELEASES_URL = `https://github.com/${RELEASE_REPOSITORY}/releases/latest`;
 const INSTALL_DOCS_URL = 'https://docs.akua.dev/cli#install';
 const HOMEBREW_FORMULA = 'akua-dev/tap/akua';
@@ -97,16 +101,38 @@ export function isNewer(latest: string, current: string): boolean {
 	return installed.value.prerelease && !next.value.prerelease;
 }
 
-const LatestRelease = Schema.Struct({
-	tag_name: Schema.String.check(Schema.isPattern(/^v\d+\.\d+\.\d+$/))
-});
-const decodeLatestRelease = Schema.decodeUnknownEffect(Schema.fromJsonString(LatestRelease));
+/** The tag page GitHub redirects the latest-release page to, with or without its origin. */
+const RELEASE_TAG_LOCATION = `(?:https://github\\.com)?/${RELEASE_REPOSITORY}/releases/tag/v`;
+
+/** The Location of the latest-release redirect, decoded straight to the release version. */
+const LatestReleaseLocation = Schema.String.check(
+	Schema.isPattern(new RegExp(`^${RELEASE_TAG_LOCATION}\\d+\\.\\d+\\.\\d+$`))
+).pipe(
+	Schema.decodeTo(
+		Schema.String,
+		SchemaTransformation.transform({
+			decode: (location) => location.replace(new RegExp(`^${RELEASE_TAG_LOCATION}`), ''),
+			encode: (version) => `/${RELEASE_REPOSITORY}/releases/tag/v${version}`
+		})
+	)
+);
+const decodeLatestReleaseLocation = Schema.decodeUnknownEffect(LatestReleaseLocation);
 
 /** A GitHub request that did not return the expected release file. */
 class ReleaseDownloadFailure extends Schema.TaggedError<ReleaseDownloadFailure>()(
 	'ReleaseDownloadFailure',
 	{ message: Schema.String }
 ) {}
+
+/**
+ * Why the latest release could not be read: GitHub refused for its rate limit,
+ * answered another status, answered something that names no release, or was
+ * not reached at all.
+ */
+class ReleaseCheckFailure extends Schema.TaggedError<ReleaseCheckFailure>()('ReleaseCheckFailure', {
+	reason: Schema.Literals(['rate_limited', 'http_status', 'unreadable', 'unreachable']),
+	message: Schema.String
+}) {}
 
 const updateError = (
 	code: string,
@@ -126,12 +152,30 @@ const updateError = (
 		{ value: cause }
 	);
 
-const releaseUnavailable = (cause: unknown) =>
+const CHECK_FAILURE_CODES = {
+	rate_limited: 'AKUA_UPDATE_RATE_LIMITED',
+	http_status: 'AKUA_UPDATE_CHECK_FAILED',
+	unreadable: 'AKUA_UPDATE_CHECK_FAILED',
+	unreachable: 'AKUA_UPDATE_NETWORK'
+} satisfies Record<ReleaseCheckFailure['reason'], string>;
+
+/** The check's failure as the CLI error; Homebrew installs can upgrade without it. */
+const releaseUnavailable = (executable: RunningExecutable) => (failure: ReleaseCheckFailure) =>
 	updateError(
-		'AKUA_UPDATE_CHECK_FAILED',
-		'Could not read the latest akua release from GitHub. Check your connection and try again.',
-		[{ command: RELEASES_URL, description: 'See the latest release.' }],
-		cause
+		CHECK_FAILURE_CODES[failure.reason],
+		failure.message,
+		[
+			...(installMethod(executable) === 'homebrew'
+				? [
+						{
+							command: HOMEBREW_UPGRADE,
+							description: 'Upgrade without checking the version first.'
+						}
+					]
+				: []),
+			{ command: RELEASES_URL, description: 'See the latest release.' }
+		],
+		failure
 	);
 
 /** One GitHub request as bytes; release downloads follow GitHub's redirect to its asset storage. */
@@ -166,11 +210,59 @@ const download = Effect.fnUntraced(
 	Effect.provideService(FetchHttpClient.RequestInit, { credentials: 'omit' })
 );
 
-/** The version GitHub marks as the latest akua-dev/akua release. */
-const latestVersion = download(LATEST_RELEASE_URL, MAX_METADATA_BYTES).pipe(
-	Effect.flatMap((bytes) => decodeLatestRelease(new TextDecoder().decode(bytes))),
-	Effect.map((release) => release.tag_name.slice(1)),
-	Effect.timeout('30 seconds')
+const checkFailure = (reason: ReleaseCheckFailure['reason'], message: string) =>
+	new ReleaseCheckFailure({ reason, message });
+
+/**
+ * The version GitHub marks as the latest akua-dev/akua release, read from the
+ * redirect of its latest-release page, which this request does not follow.
+ */
+const latestVersion = Effect.gen(function* () {
+	const client = yield* HttpClient.HttpClient;
+	const response = yield* client
+		.execute(HttpClientRequest.get(RELEASES_URL))
+		.pipe(
+			Effect.mapError((cause) =>
+				checkFailure(
+					'unreachable',
+					`Could not reach GitHub to read the latest akua release (${cause.message}). Check your connection and try again.`
+				)
+			)
+		);
+	if (response.status === 403 || response.status === 429) {
+		// Retry-After may also be an HTTP date, which is not a number of seconds to print.
+		const wait = response.headers['retry-after'];
+		return yield* checkFailure(
+			'rate_limited',
+			`GitHub rate limited the request for the latest akua release (HTTP ${response.status}), usually because many people share your network address. ${wait !== undefined && /^\d+$/.test(wait) ? `Try again in ${wait} seconds` : 'Try again later'}.`
+		);
+	}
+	if (response.status >= 400) {
+		return yield* checkFailure(
+			'http_status',
+			`GitHub answered HTTP ${response.status} when asked for the latest akua release. Try again later.`
+		);
+	}
+	return yield* decodeLatestReleaseLocation(response.headers['location']).pipe(
+		Effect.mapError(() =>
+			checkFailure(
+				'unreadable',
+				`GitHub's answer (HTTP ${response.status}) did not name a release of ${RELEASE_REPOSITORY}. Try again later.`
+			)
+		)
+	);
+}).pipe(
+	Effect.timeoutOrElse({
+		duration: '30 seconds',
+		orElse: () =>
+			Effect.fail(
+				checkFailure(
+					'unreachable',
+					'GitHub did not answer within 30 seconds. Check your connection and try again.'
+				)
+			)
+	}),
+	Effect.provideService(FetchHttpClient.RequestInit, { credentials: 'omit', redirect: 'manual' })
 );
 
 interface UpdateStatus {
@@ -198,7 +290,7 @@ const locate = Effect.fnUntraced(function* (version: string) {
 });
 
 const updateStatus = Effect.fnUntraced(function* (version: string, executable: RunningExecutable) {
-	const latest = yield* latestVersion.pipe(Effect.mapError(releaseUnavailable));
+	const latest = yield* latestVersion.pipe(Effect.mapError(releaseUnavailable(executable)));
 	const method = installMethod(executable);
 	const status: UpdateStatus = {
 		current_version: version,

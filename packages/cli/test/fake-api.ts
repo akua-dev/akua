@@ -1,6 +1,6 @@
 import { BunCrypto, BunServices } from '@effect/platform-bun';
-import { ConfigProvider, Effect, FileSystem, Layer, Ref, Stream } from 'effect';
-import { HttpClient, HttpClientResponse } from 'effect/http';
+import { ConfigProvider, Context, Effect, FileSystem, Layer, Ref, Stream } from 'effect';
+import { FetchHttpClient, HttpClient, HttpClientError, HttpClientResponse } from 'effect/http';
 
 import type { ApiContract } from '../src/api/contract';
 import { VERSION } from '../src/bin/akua';
@@ -37,6 +37,10 @@ export interface FakeResponse {
 	/** Raw response bytes, for `application/octet-stream`. */
 	readonly bytes?: Uint8Array<ArrayBuffer>;
 	readonly contentType?: string;
+	/** Extra response headers, such as a redirect's `location`. */
+	readonly headers?: Readonly<Record<string, string>>;
+	/** Fail the request before any response, as a dropped connection does. */
+	readonly transportFailure?: string;
 }
 
 export type FakeApi = (request: RecordedRequest) => FakeResponse;
@@ -68,6 +72,9 @@ export interface RunResult {
 
 const decoder = new TextDecoder();
 
+/** The statuses fetch follows through `Location`. */
+const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
+
 const isBinary = (headers: Readonly<Record<string, string>>) =>
 	headers['content-type'] === 'application/octet-stream';
 
@@ -94,32 +101,62 @@ export const runAkua = Effect.fnUntraced(function* (
 	const files = yield* Ref.make<Record<string, Uint8Array>>({});
 	const api: FakeApi = options.api ?? (() => ({ status: 404, body: { message: 'no route' } }));
 
-	const httpClient = HttpClient.make((request, url) =>
+	/** Like fetch, a redirect is followed unless the request context asks for `redirect: 'manual'`. */
+	const httpClient = HttpClient.make((request, url, _signal, fiber) =>
 		Effect.gen(function* () {
-			const recorded: RecordedRequest = {
-				method: request.method,
-				url,
-				headers: request.headers,
-				...(request.body._tag === 'Uint8Array' && isBinary(request.headers)
-					? { body: undefined, bytes: request.body.body }
-					: {
-							body:
-								request.body._tag === 'Uint8Array'
-									? JSON.parse(decoder.decode(request.body.body))
-									: undefined
+			const manual =
+				Context.getOrUndefined(fiber.context, FetchHttpClient.RequestInit)?.redirect === 'manual';
+			let target = url;
+			let method: string = request.method;
+			let hasBody = request.body._tag === 'Uint8Array';
+			for (let hops = 0; ; hops += 1) {
+				const recorded: RecordedRequest = {
+					method,
+					url: target,
+					headers: request.headers,
+					...(request.body._tag === 'Uint8Array' && hasBody && isBinary(request.headers)
+						? { body: undefined, bytes: request.body.body }
+						: {
+								body:
+									request.body._tag === 'Uint8Array' && hasBody
+										? JSON.parse(decoder.decode(request.body.body))
+										: undefined
+							})
+				};
+				yield* Ref.update(requests, (all) => [...all, recorded]);
+				const response = api(recorded);
+				if (response.transportFailure !== undefined) {
+					return yield* new HttpClientError.HttpClientError({
+						reason: new HttpClientError.TransportError({
+							request,
+							description: response.transportFailure
 						})
-			};
-			yield* Ref.update(requests, (all) => [...all, recorded]);
-			const response = api(recorded);
-			const text =
-				response.text ?? (response.body === undefined ? '' : JSON.stringify(response.body));
-			return HttpClientResponse.fromWeb(
-				request,
-				new Response(response.bytes ?? (text === '' ? null : text), {
-					status: response.status ?? 200,
-					headers: { 'content-type': response.contentType ?? 'application/json' }
-				})
-			);
+					});
+				}
+				const location = response.headers?.location;
+				const status = response.status ?? 200;
+				if (!manual && location !== undefined && REDIRECTS.has(status) && hops < 5) {
+					target = new URL(location, target);
+					// As fetch does: 303, and 301/302 after a POST, continue as a GET without the body.
+					if (status === 303 ? method !== 'HEAD' : method === 'POST' && status <= 302) {
+						method = 'GET';
+						hasBody = false;
+					}
+					continue;
+				}
+				const text =
+					response.text ?? (response.body === undefined ? '' : JSON.stringify(response.body));
+				return HttpClientResponse.fromWeb(
+					request,
+					new Response(response.bytes ?? (text === '' ? null : text), {
+						status: response.status ?? 200,
+						headers: {
+							'content-type': response.contentType ?? 'application/json',
+							...response.headers
+						}
+					})
+				);
+			}
 		})
 	);
 

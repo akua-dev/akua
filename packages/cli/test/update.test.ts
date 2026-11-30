@@ -1,6 +1,6 @@
 import { BunCrypto, BunServices } from '@effect/platform-bun';
 import { describe, expect, it } from '@effect/vitest';
-import { Effect, FileSystem, Layer, Path } from 'effect';
+import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
@@ -11,7 +11,9 @@ import { type FakeApi, type FakeResponse, runAkua, temporaryHome } from './fake-
 const INSTALLED = '0.13.9';
 const LATEST = '0.13.15';
 const ASSET = `akua-v${LATEST}-linux-x64.tar.gz`;
-const LATEST_RELEASE = 'https://api.github.com/repos/akua-dev/akua/releases/latest';
+/** GitHub's REST API allows 60 unauthenticated calls an hour per IP, so the check never uses it. */
+const LATEST_RELEASE = 'https://github.com/akua-dev/akua/releases/latest';
+const LATEST_TAG_PAGE = `https://github.com/akua-dev/akua/releases/tag/v${LATEST}`;
 const DOWNLOAD = `https://github.com/akua-dev/akua/releases/download/v${LATEST}`;
 /** An ELF header, so the release executable check accepts the fixture as a Linux binary. */
 const ELF = [0x7f, 0x45, 0x4c, 0x46];
@@ -52,7 +54,9 @@ const releaseArchive = Effect.fn('releaseArchive')(function* (
 const github =
 	(release: { readonly archive: Uint8Array<ArrayBuffer>; readonly sidecar: string }): FakeApi =>
 	(request): FakeResponse => {
-		if (request.url.href === LATEST_RELEASE) return { body: { tag_name: `v${LATEST}` } };
+		if (request.url.href === LATEST_RELEASE) {
+			return { status: 302, text: '', headers: { location: LATEST_TAG_PAGE } };
+		}
 		if (request.url.href === `${DOWNLOAD}/${ASSET}.sha256`) {
 			return { text: release.sidecar, contentType: 'text/plain' };
 		}
@@ -61,6 +65,14 @@ const github =
 		}
 		return { status: 404, body: { message: 'Not Found' } };
 	};
+
+/** The releases page answers with `response`, so the version check fails the way GitHub does. */
+const releasesPage =
+	(response: FakeResponse): FakeApi =>
+	(request) =>
+		request.url.href === LATEST_RELEASE
+			? response
+			: { status: 404, body: { message: 'Not Found' } };
 
 /** A standalone `akua` in a temporary bin directory. */
 const standaloneInstall = Effect.fn('standaloneInstall')(function* () {
@@ -236,6 +248,127 @@ describe('akua update on a standalone binary', () => {
 			expect(result.requests.map((request) => request.url.href)).toEqual([LATEST_RELEASE]);
 			expect(yield* readText(executable)).toContain('installed');
 		}).pipe(Effect.scoped, Effect.provide(host))
+	);
+});
+
+const CliError = Schema.Struct({
+	code: Schema.String,
+	message: Schema.String,
+	next_steps: Schema.Array(Schema.Struct({ command: Schema.String }))
+});
+const decodeCliError = Schema.decodeUnknownEffect(CliError);
+
+describe('akua update when GitHub cannot name the latest release', () => {
+	const failureOf = (
+		api: FakeApi,
+		install: typeof homebrewInstall | typeof standaloneInstall = standaloneInstall
+	) =>
+		Effect.gen(function* () {
+			const { executable } = yield* install();
+			const result = yield* runAkua(['update', '--check', '--json'], {
+				version: INSTALLED,
+				api,
+				installation: installation(executable)
+			});
+			expect(result.exitCode).toBe(1);
+			expect(result.requests.map((request) => request.url.href)).toEqual([LATEST_RELEASE]);
+			return yield* decodeCliError(JSON.parse(result.stdout).error);
+		});
+
+	it.effect.each([403, 429])('says GitHub rate limited the check (HTTP %i)', (status) =>
+		Effect.gen(function* () {
+			const error = yield* failureOf(
+				releasesPage({
+					status,
+					body: { message: 'API rate limit exceeded for 104.28.225.96.' },
+					headers: { 'retry-after': '60' }
+				})
+			);
+
+			expect(error.code).toBe('AKUA_UPDATE_RATE_LIMITED');
+			expect(error.message).toContain(`HTTP ${status}`);
+			expect(error.message).toContain('rate limit');
+			expect(error.message).toContain('Try again in 60 seconds.');
+			expect(error.message).not.toContain('connection');
+			expect(error.next_steps.map((step) => step.command)).toContain(LATEST_RELEASE);
+		}).pipe(Effect.scoped, Effect.provide(host))
+	);
+
+	it.effect('does not print an HTTP-date Retry-After as seconds', () =>
+		Effect.gen(function* () {
+			const error = yield* failureOf(
+				releasesPage({
+					status: 429,
+					body: {},
+					headers: { 'retry-after': 'Mon, 30 Nov 2026 12:00:00 GMT' }
+				})
+			);
+
+			expect(error.code).toBe('AKUA_UPDATE_RATE_LIMITED');
+			expect(error.message).toContain('Try again later.');
+			expect(error.message).not.toContain('GMT');
+		}).pipe(Effect.scoped, Effect.provide(host))
+	);
+
+	it.effect('names the HTTP status of any other GitHub failure', () =>
+		Effect.gen(function* () {
+			const error = yield* failureOf(releasesPage({ status: 503, text: 'unavailable' }));
+
+			expect(error.code).toBe('AKUA_UPDATE_CHECK_FAILED');
+			expect(error.message).toContain('HTTP 503');
+			expect(error.message).not.toContain('connection');
+		}).pipe(Effect.scoped, Effect.provide(host))
+	);
+
+	it.effect('blames the connection only when GitHub was not reached', () =>
+		Effect.gen(function* () {
+			const error = yield* failureOf(releasesPage({ transportFailure: 'connection reset' }));
+
+			expect(error.code).toBe('AKUA_UPDATE_NETWORK');
+			expect(error.message).toContain('Could not reach GitHub');
+			expect(error.message).toContain('connection');
+		}).pipe(Effect.scoped, Effect.provide(host))
+	);
+
+	const unreadable: ReadonlyArray<readonly [string, FakeResponse]> = [
+		['no redirect', { text: 'ok', contentType: 'text/html' }],
+		['no Location', { status: 302, text: '' }],
+		[
+			'a redirect to another repository',
+			{
+				status: 302,
+				text: '',
+				headers: { location: 'https://github.com/other/repo/releases/tag/v1.2.3' }
+			}
+		],
+		[
+			'a tag that is not a release version',
+			{
+				status: 302,
+				text: '',
+				headers: { location: 'https://github.com/akua-dev/akua/releases/tag/nightly' }
+			}
+		]
+	];
+	it.effect.each(unreadable)('reports an unexpected answer: %s', ([, response]) =>
+		Effect.gen(function* () {
+			const error = yield* failureOf(releasesPage(response));
+
+			expect(error.code).toBe('AKUA_UPDATE_CHECK_FAILED');
+			expect(error.message).toContain('did not name a release');
+		}).pipe(Effect.scoped, Effect.provide(host))
+	);
+
+	it.effect(
+		'offers the Homebrew upgrade, which needs no version check, on a Homebrew install',
+		() =>
+			Effect.gen(function* () {
+				const error = yield* failureOf(releasesPage({ status: 403, body: {} }), homebrewInstall);
+
+				expect(error.next_steps.map((step) => step.command)).toContain(
+					'brew upgrade akua-dev/tap/akua'
+				);
+			}).pipe(Effect.scoped, Effect.provide(host))
 	);
 });
 
