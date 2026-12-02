@@ -68,28 +68,28 @@ const commands = (w: string): Record<string, Outcome> => {
   const engine = (argv: ReadonlyArray<string>) => run(argv, 2, "E_IO")
   return {
     render: engine(["--package", `${w}/package.k`, "--out", `${w}/deploy`]),
-    check: engine(["--workspace", w, "--package", `${w}/package.k`]),
+    check: engine(["--dir", w, "--package", `${w}/package.k`]),
     fmt: refused(["--package", `${w}/package.k`]),
     export: refused(["--package", `${w}/package.k`, "--out", `${w}/schema.json`]),
     inspect: run(["--tarball", `${w}/web.tgz`]),
-    test: refused(["--workspace", w, "--update-snapshots"]),
+    test: refused(["--dir", w, "--update-snapshots"]),
     // Interactive: it reads stdin and writes nothing to the workspace.
     repl: { argv: null, refuses: false, exit: 0 },
-    add: refused(["web", "--workspace", w]),
-    remove: refused(["web", "--workspace", w]),
-    tree: run(["--workspace", w]),
-    lock: refused(["--workspace", w]),
-    update: refused(["--workspace", w]),
-    "vendor add": run(["web", "--workspace", w], 1, "E_VENDOR_DEP_MISSING"),
+    add: refused(["web", "--dir", w]),
+    remove: refused(["web", "--dir", w]),
+    tree: run(["--dir", w]),
+    lock: refused(["--dir", w]),
+    update: refused(["--dir", w]),
+    "vendor add": run(["web", "--dir", w], 1, "E_VENDOR_DEP_MISSING"),
     // The scaffold's dependency is not vendored.
-    "vendor check": run(["--workspace", w], 1, "E_VENDOR_DRIFT"),
-    "vendor list": run(["--workspace", w]),
-    pack: refused(["--workspace", w, "--out", `${w}/web.tgz`]),
+    "vendor check": run(["--dir", w], 1, "E_VENDOR_DRIFT"),
+    "vendor list": run(["--dir", w]),
+    pack: refused(["--dir", w, "--out", `${w}/web.tgz`]),
     pull: refused([...ref, "--out", `${w}/pulled`]),
     push: refused(["--tarball", `${w}/web.tgz`, ...ref]),
-    sign: refused(["--tarball", `${w}/web.tgz`, ...ref, "--workspace", w]),
-    publish: run(["--workspace", w, "--ref", "oci://127.0.0.1:9/plan/web"]),
-    verify: run(["--workspace", w]),
+    sign: refused(["--tarball", `${w}/web.tgz`, ...ref, "--dir", w]),
+    publish: run(["--dir", w, "--ref", "oci://127.0.0.1:9/plan/web"]),
+    verify: run(["--dir", w]),
     init: run([`${w}/scaffold`]),
     diff: run([`${w}/rendered`, `${w}/rendered`]),
     version: run([]),
@@ -98,6 +98,28 @@ const commands = (w: string): Record<string, Outcome> => {
     "cache path": run([])
   }
 }
+
+describe("removed CLI forms", () => {
+  for (const { argv, replacement } of [
+    { argv: ["--workspace", "./web"], replacement: "--dir" },
+    { argv: ["check", "--workspace=./web"], replacement: "--dir" },
+    { argv: ["lint"], replacement: "akuapkg check" }
+  ]) {
+    it.effect(`redirects ${argv.join(" ")} to ${replacement}`, () =>
+      Effect.gen(function*() {
+        const errors: string[] = []
+        const code = yield* runAkuapkgWith(argv, { name: "akuapkg", version: "test", assets }).pipe(
+          Effect.provideService(Console.Console, { ...globalThis.console, error: (text) => errors.push(String(text)) })
+        )
+        expect(code).toBe(1)
+        expect(JSON.parse(errors.join("\n"))).toMatchObject({
+          code: "E_INVALID_FLAG",
+          message: expect.stringContaining(replacement)
+        })
+      }).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer)))
+    )
+  }
+})
 
 describe("--plan (cli-contract §4)", () => {
   it.effect("never writes: a command plans without writing or refuses the flag", () =>
@@ -118,7 +140,7 @@ describe("--plan (cli-contract §4)", () => {
           return { exit, errors: errors.join("\n") }
         })
       yield* run(["init", workspace])
-      yield* run(["pack", "--workspace", workspace, "--out", `${workspace}/web.tgz`])
+      yield* run(["pack", "--dir", workspace, "--out", `${workspace}/web.tgz`])
       yield* fs.makeDirectory(`${workspace}/rendered`)
       yield* fs.writeFileString(`${workspace}/rendered/configmap.yaml`, "kind: ConfigMap\n")
       const before = yield* snapshot(root)

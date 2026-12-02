@@ -85,7 +85,7 @@ export const lock = (context: VerbContext) =>
     "lock",
     {
       ...universal,
-      workspace: Flag.String("workspace").pipe(Flag.withDefault("."), Flag.withDescription("Workspace root")),
+      dir: Flag.String("dir").pipe(Flag.withDefault("."), Flag.withDescription("Package directory containing akua.toml")),
       check: Flag.Boolean("check").pipe(
         Flag.withDefault(false),
         Flag.withDescription("Exit 1 if akua.lock or .akua/crds/ would change; don't write")
@@ -95,10 +95,10 @@ export const lock = (context: VerbContext) =>
       "akuapkg.lock",
       (flags) => !flags.check,
       Effect.fnUntraced(function*(flags, mode) {
-        yield* loadManifestForLock(flags.workspace)
-        const prior = yield* priorLock(flags.workspace)
-        const resolved = (yield* resolveForLock(flags.workspace, "oci", context.fetchers)).dependencies
-        const packageSource = yield* readOptional(joinPath(flags.workspace, "package.k")).pipe(
+        yield* loadManifestForLock(flags.dir)
+        const prior = yield* priorLock(flags.dir)
+        const resolved = (yield* resolveForLock(flags.dir, "oci", context.fetchers)).dependencies
+        const packageSource = yield* readOptional(joinPath(flags.dir, "package.k")).pipe(
           Effect.orElseSucceed(() => Option.none<string>())
         )
         const mismatch = Option.flatMapNullishOr(packageSource, (source) => importedChart(source, resolved))
@@ -126,10 +126,10 @@ export const lock = (context: VerbContext) =>
               ExitCode.userError
             )
           }
-          return yield* checkGeneratedCrds(flags.workspace, generation)
+          return yield* checkGeneratedCrds(flags.dir, generation)
         }
-        yield* saveLock(flags.workspace, next, context.name)
-        yield* syncGeneratedCrds(flags.workspace, generation)
+        yield* saveLock(flags.dir, next, context.name)
+        yield* syncGeneratedCrds(flags.dir, generation)
         const output = { wrote: true, drift, locked_packages }
         yield* emit(mode, output, () => text(output))
       })

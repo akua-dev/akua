@@ -94,6 +94,9 @@ export const localPackageMoved = (cli: string) =>
  * naming the command that does its work now. Neither is kept as an alias.
  */
 const removed = (error: CliError.CliError) => {
+  if (error._tag === "UnrecognizedOption" && error.option === "--workspace") {
+    return usageFailure("--workspace was removed: pass a Package directory with --dir")
+  }
   if (error._tag === "UnknownSubcommand" && error.subcommand === "lint" && error.parent?.length === 1) {
     const cli = (error.parent ?? []).join(" ")
     return fail(

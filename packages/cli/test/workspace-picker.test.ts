@@ -1,5 +1,5 @@
 import { BunCrypto, BunServices } from '@effect/platform-bun';
-import { describe, expect, it } from '@effect/vitest';
+import { expect, layer } from '@effect/vitest';
 import { type Cause, Effect, Layer, Option, Queue, Terminal } from 'effect';
 
 import { chooseWorkspace } from '../src/cli/workspaces';
@@ -30,20 +30,18 @@ const terminal = (keys: ReadonlyArray<Terminal.UserInput>) =>
 
 const team = { id: 'ws_team', name: 'My Team', slug: 'my-team' };
 const other = { id: 'ws_other', name: 'Other', slug: 'other' };
+const hostTests = layer(
+	terminal([press('down'), press('return')]).pipe(
+		Layer.provideMerge(Layer.mergeAll(BunServices.layer, BunCrypto.layer))
+	)
+);
 
-describe('akua workspaces use without a name', () => {
+hostTests('akua workspaces use without a name', (it) => {
 	it.effect('lets a person choose from the list with the arrow keys', () =>
 		Effect.gen(function* () {
 			const chosen = yield* chooseWorkspace([team, other]);
 			expect(chosen).toEqual(other);
-		}).pipe(
-			Effect.provide(
-				Layer.merge(
-					Layer.mergeAll(BunServices.layer, BunCrypto.layer),
-					terminal([press('down'), press('return')])
-				)
-			)
-		)
+		})
 	);
 
 	it.effect('saves the only active workspace without asking', () =>

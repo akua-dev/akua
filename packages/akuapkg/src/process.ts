@@ -173,7 +173,7 @@ export const checkWithExecutable = Effect.fn("checkWithExecutable")(function*(
 ) {
   const path = yield* Path.Path
   const workspace = path.resolve(options.workspace)
-  const result = yield* runVerb(options, "check", ["--workspace", workspace], workspace)
+  const result = yield* runVerb(options, "check", ["--dir", workspace], workspace)
   return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(CheckOutput))(result.stdout).pipe(
     Effect.mapError((cause) =>
       new AkuapkgProcessError({ message: `check exited ${result.exitCode} without a verdict`, cause })
@@ -202,7 +202,7 @@ export const treeWithExecutable = Effect.fn("treeWithExecutable")(function*(
 ) {
   const path = yield* Path.Path
   const workspace = path.resolve(options.workspace)
-  const result = yield* runVerb(options, "tree", ["--workspace", workspace], workspace)
+  const result = yield* runVerb(options, "tree", ["--dir", workspace], workspace)
   return yield* decodeOutput("tree", Schema.fromJsonString(TreeOutput))(result)
 })
 
@@ -331,7 +331,7 @@ export const vendorAddWithExecutable = Effect.fn("vendorAddWithExecutable")(func
     const result = yield* runVerb(
       options,
       "vendor",
-      ["add", options.name, "--workspace", workspace, ...authArgs],
+      ["add", options.name, "--dir", workspace, ...authArgs],
       workspace,
       env
     )

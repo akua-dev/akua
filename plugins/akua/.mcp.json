@@ -1,5 +1,9 @@
 {
   "mcpServers": {
-    "akua": { "type": "http", "url": "https://mcp.akua.dev" }
+    "akua": {
+      "type": "http",
+      "url": "https://mcp.akua.dev",
+      "headers": { "akua-surface": "plugin" }
+    }
   }
 }

@@ -27,7 +27,7 @@ what it produces. Applying the output is not automatically safe: review it.
    schema:
 
    ```sh
-   akua pkg check --workspace ./pkg
+   akua pkg check --dir ./pkg
    akua pkg export --package ./pkg/package.k
    ```
 
@@ -35,8 +35,8 @@ what it produces. Applying the output is not automatically safe: review it.
    signed:
 
    ```sh
-   akua pkg tree --workspace ./pkg
-   akua pkg verify --workspace ./pkg
+   akua pkg tree --dir ./pkg
+   akua pkg verify --dir ./pkg
    ```
 
    `verify` warns about unsigned dependencies, or fails on them when the

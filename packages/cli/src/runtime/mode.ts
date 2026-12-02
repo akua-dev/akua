@@ -111,21 +111,11 @@ function readOutputFlag(
 	});
 }
 
-const readEnvOutputMode: Effect.Effect<OutputMode | undefined, UsageFailure> = env(
-	'AKUA_OUTPUT'
-).pipe(
-	Effect.flatMap(
-		Option.match({
-			onNone: () => Effect.succeed(undefined),
-			onSome: (value) =>
-				value === ''
-					? invalidMode(
-							`Invalid AKUA_OUTPUT value: . Expected one of: ${EXPLICIT_OUTPUT_MODES.join(', ')}.`
-						)
-					: parseOutputMode(value, 'AKUA_OUTPUT')
-		})
-	)
-);
+const readEnvOutputMode = Effect.gen(function* () {
+	const mode = yield* env('AKUA_OUTPUT');
+	if (Option.isNone(mode)) return undefined;
+	return yield* parseOutputMode(mode.value, 'AKUA_OUTPUT');
+});
 
 function parseOutputMode(
 	value: string,

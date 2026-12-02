@@ -8,7 +8,10 @@ const NextStepSchema = Schema.Struct({
 });
 export type NextStep = typeof NextStepSchema.Type;
 
-export class UsageFailure extends Schema.TaggedError<UsageFailure>()('UsageFailure', {
+export class UsageFailure extends Schema.TaggedError<
+	UsageFailure,
+	{ readonly brand: unique symbol }
+>()('UsageFailure', {
 	cause: Schema.optionalKey(Schema.Defect()),
 	message: Schema.String,
 	/** Help command to suggest, for example `akua clusters create --help`. */
@@ -16,14 +19,17 @@ export class UsageFailure extends Schema.TaggedError<UsageFailure>()('UsageFailu
 }) {}
 
 /** A failure as the CLI prints it: the error document plus the exit code. */
-export class AkuaCliError extends Schema.TaggedError<AkuaCliError>()('AkuaCliError', {
+export class AkuaCliError extends Schema.TaggedError<
+	AkuaCliError,
+	{ readonly brand: unique symbol }
+>()('AkuaCliError', {
 	type: Schema.String,
 	code: Schema.String,
 	message: Schema.String,
-	status: Schema.optionalKey(Schema.Number),
+	status: Schema.optionalKey(Schema.Finite),
 	path: Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
 	requestId: Schema.optionalKey(Schema.String),
-	retryAfter: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.String, Schema.Number]))),
+	retryAfter: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.String, Schema.Finite]))),
 	response: Schema.optionalKey(Schema.Unknown),
 	nextSteps: Schema.Array(NextStepSchema).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
 	/** Defaults to the code for `status`. */

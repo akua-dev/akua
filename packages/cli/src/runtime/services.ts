@@ -13,32 +13,38 @@ export interface JsonHttpRequest {
 	readonly body: Readonly<Record<string, string>>;
 }
 
-export class HttpFailure extends Schema.TaggedError<HttpFailure>()('HttpFailure', {
+export class HttpFailure extends Schema.TaggedError<
+	HttpFailure,
+	{ readonly brand: unique symbol }
+>()('HttpFailure', {
 	cause: Schema.Defect()
 }) {}
 
-export class BrowserFailure extends Schema.TaggedError<BrowserFailure>()('BrowserFailure', {
+export class BrowserFailure extends Schema.TaggedError<
+	BrowserFailure,
+	{ readonly brand: unique symbol }
+>()('BrowserFailure', {
 	cause: Schema.Defect()
 }) {}
 
-export class SecureConfigFailure extends Schema.TaggedError<SecureConfigFailure>()(
-	'SecureConfigFailure',
-	{
-		operation: Schema.Literals(['read', 'write', 'remove']),
-		path: Schema.String,
-		cause: Schema.Defect()
-	}
-) {}
+export class SecureConfigFailure extends Schema.TaggedError<
+	SecureConfigFailure,
+	{ readonly brand: unique symbol }
+>()('SecureConfigFailure', {
+	operation: Schema.Literals(['read', 'write', 'remove']),
+	path: Schema.String,
+	cause: Schema.Defect()
+}) {}
 
-export class PublicInputFailure extends Schema.TaggedError<PublicInputFailure>()(
-	'PublicInputFailure',
-	{ cause: Schema.optionalKey(Schema.Defect()) }
-) {}
+export class PublicInputFailure extends Schema.TaggedError<
+	PublicInputFailure,
+	{ readonly brand: unique symbol }
+>()('PublicInputFailure', { cause: Schema.optionalKey(Schema.Defect()) }) {}
 
-export class PackageCliFailure extends Schema.TaggedError<PackageCliFailure>()(
-	'PackageCliFailure',
-	{ cause: Schema.Defect() }
-) {}
+export class PackageCliFailure extends Schema.TaggedError<
+	PackageCliFailure,
+	{ readonly brand: unique symbol }
+>()('PackageCliFailure', { cause: Schema.Defect() }) {}
 
 export class Http extends Context.Service<
 	Http,
@@ -115,10 +121,10 @@ export class PublicInput extends Context.Service<
 	}
 >()('platform/cli/PublicInput') {}
 
-export class PublicOutputFailure extends Schema.TaggedError<PublicOutputFailure>()(
-	'PublicOutputFailure',
-	{}
-) {}
+export class PublicOutputFailure extends Schema.TaggedError<
+	PublicOutputFailure,
+	{ readonly brand: unique symbol }
+>()('PublicOutputFailure', {}) {}
 
 export class PublicOutput extends Context.Service<
 	PublicOutput,
@@ -131,6 +137,26 @@ export class PublicOutput extends Context.Service<
 	}
 >()('platform/cli/PublicOutput') {}
 
+export class KubeconfigFailure extends Schema.TaggedError<
+	KubeconfigFailure,
+	{ readonly brand: unique symbol }
+>()('KubeconfigFailure', {
+	reason: Schema.Literals(['read', 'parse', 'write']),
+	cause: Schema.optionalKey(Schema.Defect())
+}) {}
+
+/** The kubeconfig file kubectl reads, updated in place as one YAML document. */
+export class Kubeconfig extends Context.Service<
+	Kubeconfig,
+	{
+		/** A missing or empty file is an empty document; a new file is private to its owner. */
+		readonly update: (
+			path: string,
+			change: (document: Readonly<Record<string, unknown>>) => Record<string, unknown>
+		) => Effect.Effect<void, KubeconfigFailure>;
+	}
+>()('platform/cli/Kubeconfig') {}
+
 export class PackageCli extends Context.Service<
 	PackageCli,
 	{
@@ -138,14 +164,14 @@ export class PackageCli extends Context.Service<
 	}
 >()('platform/cli/PackageCli') {}
 
-export class InstallationFailure extends Schema.TaggedError<InstallationFailure>()(
-	'InstallationFailure',
-	{
-		reason: Schema.Literals(['locate', 'checksum', 'archive', 'permission', 'write', 'run']),
-		message: Schema.String,
-		cause: Schema.optionalKey(Schema.Defect())
-	}
-) {}
+export class InstallationFailure extends Schema.TaggedError<
+	InstallationFailure,
+	{ readonly brand: unique symbol }
+>()('InstallationFailure', {
+	reason: Schema.Literals(['locate', 'checksum', 'archive', 'permission', 'write', 'run']),
+	message: Schema.String,
+	cause: Schema.optionalKey(Schema.Defect())
+}) {}
 
 /** The executable this process runs from, with symlinks resolved. */
 export interface RunningExecutable {
@@ -204,4 +230,5 @@ export type CliServices =
 	| SecureConfig
 	| PublicInput
 	| PublicOutput
+	| Kubeconfig
 	| PackageCli;

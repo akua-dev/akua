@@ -25,12 +25,12 @@ export const diagnoseContractFailure = Effect.fnUntraced(function* (
 	const mismatch = yield* newerContractAccepts(context, input, failure).pipe(
 		Effect.timeoutOption('2 seconds'),
 		// Discovery is optional: network, decoding, or future-schema failures must not hide the error.
-		Effect.catchCause(discardError(Effect.succeed(Option.none())))
+		Effect.catchCause(discardError(Effect.succeedNone))
 	);
 	if (Option.isNone(mismatch) || !mismatch.value) return error;
 	return Object.defineProperty(
 		new AkuaCliError({
-			...error,
+			...(yield* Schema.encodeEffect(AkuaCliError)(error).pipe(Effect.orDie)),
 			message: error.message,
 			nextSteps: [
 				{
@@ -51,8 +51,9 @@ const newerContractAccepts = Effect.fnUntraced(function* (
 	failure: OperationFailure
 ) {
 	const baseUrl = Option.getOrElse(yield* optionalEnv('AKUA_API_URL'), () => DEFAULT_API_URL);
-	const url = yield* Effect.try(() => new URL('/openapi.json', baseUrl).href);
-	const response = yield* (yield* HttpClient.HttpClient).get(url);
+	const url = URL.parse('/openapi.json', baseUrl);
+	if (!url) return false;
+	const response = yield* (yield* HttpClient.HttpClient).get(url.href);
 	if (response.status !== 200) return false;
 	const live = yield* response.json.pipe(
 		Effect.flatMap(Schema.decodeUnknownEffect(OpenApiDocument)),

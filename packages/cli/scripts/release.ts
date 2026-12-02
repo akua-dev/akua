@@ -1,4 +1,4 @@
-import { Console, Effect, Option, Runtime } from 'effect';
+import { Console, Effect, Layer, Option, Runtime } from 'effect';
 import { Command, Flag } from 'effect/cli';
 
 import {
@@ -16,7 +16,7 @@ import {
 	validateVersion
 } from './runtime/release-services';
 import { makeReleaseHostLive } from './runtime/release-host-live';
-import { ScriptCliLive } from './runtime/cli-live';
+import { ScriptCliLayer } from './runtime/cli-live';
 import type {
 	PackageExistingExecutablesInput,
 	PackageReleaseInput,
@@ -101,11 +101,7 @@ export function sha256(bytes: Uint8Array): Effect.Effect<string, Error, ReleaseH
 	});
 }
 
-export function hostTargetId(): Effect.Effect<ReleaseTargetId, Error, ReleaseHost> {
-	return Effect.gen(function* () {
-		return yield* (yield* ReleaseHost).hostTargetId;
-	});
-}
+export const hostTargetId = ReleaseHost.use((host) => host.hostTargetId);
 
 const versionFlag = Flag.String('version').pipe(Flag.withDescription('Release version'));
 const outputFlag = Flag.String('output').pipe(Flag.withDescription('Release output directory'));
@@ -154,7 +150,7 @@ const smokeCommand = Command.make(
 	({ version, outputDir, targetId, archiveSha256 }) => {
 		const target = Option.getOrUndefined(targetId);
 		return target === undefined
-			? hostTargetId().pipe(
+			? hostTargetId.pipe(
 					Effect.flatMap((hostTarget) =>
 						smokeReleaseArtifact({
 							version,
@@ -202,9 +198,13 @@ if (import.meta.main) {
 			})
 		);
 	})(
-		Command.run(releaseCommand, { version: '0.9.0' }).pipe(
-			Effect.provide(makeReleaseHostLive()),
-			Effect.provide(ScriptCliLive)
+		Effect.scoped(
+			Effect.gen(function* () {
+				const context = yield* Layer.build(Layer.merge(makeReleaseHostLive(), ScriptCliLayer));
+				return yield* Command.run(releaseCommand, { version: '0.9.0' }).pipe(
+					Effect.provideContext(context)
+				);
+			})
 		)
 	);
 }

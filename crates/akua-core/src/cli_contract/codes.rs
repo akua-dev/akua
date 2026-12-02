@@ -128,10 +128,6 @@ pub const E_INIT_EMPTY_NAME: &str = "E_INIT_EMPTY_NAME";
 pub const E_FMT_CHANGED: &str = "E_FMT_CHANGED";
 pub const E_FMT_KCL: &str = "E_FMT_KCL";
 
-// ----- Lint ----------------------------------------------------------------
-
-pub const E_LINT_FAIL: &str = "E_LINT_FAIL";
-
 // ----- Check ---------------------------------------------------------------
 
 pub const E_CHECK_FAIL: &str = "E_CHECK_FAIL";

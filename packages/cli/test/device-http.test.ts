@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@effect/vitest';
+import { expect, layer } from '@effect/vitest';
 import { Cause, Effect, Exit } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 
@@ -7,7 +7,7 @@ import { HttpLive } from '../src/runtime/services-live';
 
 const TEST_CLI_VERSION = '1.2.3';
 
-describe('device authorization HTTP', () => {
+layer(HttpLive(TEST_CLI_VERSION))('device authorization HTTP', (it) => {
 	it.effect("uses Effect's FetchHttpClient to encode JSON requests", () =>
 		Effect.gen(function* () {
 			let received: Request | undefined;
@@ -28,10 +28,7 @@ describe('device authorization HTTP', () => {
 				});
 			});
 
-			const response = yield* program.pipe(
-				Effect.provide(HttpLive(TEST_CLI_VERSION)),
-				Effect.provideService(FetchHttpClient.Fetch, fetch)
-			);
+			const response = yield* program.pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
 
 			expect(response).toEqual({ status: 200, body: { access_token: 'token' } });
 			expect(received?.headers.get('content-type')).toContain('application/json');
@@ -76,16 +73,10 @@ describe('device authorization HTTP', () => {
 			});
 
 			const invalidResult = yield* Effect.exit(
-				request.pipe(
-					Effect.provide(HttpLive(TEST_CLI_VERSION)),
-					Effect.provideService(FetchHttpClient.Fetch, invalidJson)
-				)
+				request.pipe(Effect.provideService(FetchHttpClient.Fetch, invalidJson))
 			);
 			const oversizedResult = yield* Effect.exit(
-				request.pipe(
-					Effect.provide(HttpLive(TEST_CLI_VERSION)),
-					Effect.provideService(FetchHttpClient.Fetch, oversized)
-				)
+				request.pipe(Effect.provideService(FetchHttpClient.Fetch, oversized))
 			);
 
 			expect(hasHttpFailure(invalidResult)).toBe(true);

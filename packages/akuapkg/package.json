@@ -26,6 +26,7 @@
 		"./native": "./src/native.ts",
 		"./oci": "./src/oci.ts",
 		"./publish-host": "./src/publish-host.ts",
+		"./sensitive-checks": "./src/sensitive-checks.ts",
 		"./plugins": "./src/plugins.ts",
 		"./url-source": "./src/url-source.ts",
 		"./worker": "./src/worker.ts",

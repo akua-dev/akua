@@ -337,13 +337,13 @@ it.live.each([
 				? Command.runWith(vendor({ name: 'akuapkg', fetchers }), { version: '1.0.0' })([
 						'add',
 						'chart',
-						'--workspace',
+						'--dir',
 						directory,
 						'--json',
 						...(scenario === 'vendor-auth' ? ['--auth', 'invalid'] : [])
 					]).pipe(Effect.flip)
 				: Command.runWith(verify({ version: '1.0.0', fetchers }), { version: '1.0.0' })([
-						'--workspace',
+						'--dir',
 						directory,
 						'--json',
 						...(scenario.startsWith('verify-tarball')
@@ -428,7 +428,7 @@ it.live.each([
 				: Command.runWith(vendor({ name: 'akuapkg', fetchers }), { version: '1.0.0' })([
 						'add',
 						'chart',
-						'--workspace',
+						'--dir',
 						directory,
 						'--json'
 					]).pipe(Effect.flip);

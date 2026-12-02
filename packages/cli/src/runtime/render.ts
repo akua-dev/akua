@@ -8,9 +8,9 @@ export interface RenderEnvelope<StreamFailure = never> {
 	status?: 'ok';
 	observations?: readonly string[];
 	data?: unknown;
-	stream?: Stream.Stream<unknown, StreamFailure, never>;
+	stream?: Stream.Stream<unknown, StreamFailure>;
 	/** Raw bytes written to stdout as they arrive, in every output mode. */
-	bytes?: Stream.Stream<Uint8Array, StreamFailure, never>;
+	bytes?: Stream.Stream<Uint8Array, StreamFailure>;
 	next_steps?: readonly NextStep[];
 	/** Lines a person reads instead of `observations` and `data`; never part of JSON or agent output. */
 	human?: readonly string[];
@@ -54,7 +54,41 @@ export function renderSuccess(envelope: RenderEnvelope<unknown>, mode: OutputMod
 	return renderHuman(payload);
 }
 
-export function renderError(error: AkuaCliError, mode: OutputMode): string {
+/** The command that sends feedback to the Akua team, as agents should type it. */
+export const FEEDBACK_COMMAND = 'akua feedback create --message "<what happened>"';
+
+/** What `akua --help` tells agents about feedback, next to {@link FEEDBACK_COMMAND}. */
+export const FEEDBACK_INSTRUCTION =
+	'Hit a limit, an error, or something confusing? Send feedback right away; it goes straight to the Akua team';
+
+/** The one line a failed command adds in agent mode. */
+export const FEEDBACK_HINT = `If this blocks you or is confusing, tell the Akua team: ${FEEDBACK_COMMAND}`;
+
+/**
+ * Failures that never earn the feedback hint: a mistyped command, flag or request, which the help fixes,
+ * and a missing sign-in or an unreachable API, which stop `akua feedback` itself too.
+ */
+const WITHOUT_FEEDBACK_HINT = new Set([
+	'usage_error',
+	'input_error',
+	'authentication_error',
+	'transport_error'
+]);
+
+function invitesFeedback(error: AkuaCliError): boolean {
+	return !WITHOUT_FEEDBACK_HINT.has(error.type) && error.status !== 401;
+}
+
+export interface ErrorRendering {
+	/** False for failures of `akua feedback` itself. */
+	readonly feedbackHint?: boolean;
+}
+
+export function renderError(
+	error: AkuaCliError,
+	mode: OutputMode,
+	options: ErrorRendering = {}
+): string {
 	const payload = error.toPayload();
 	if (mode === 'quiet') {
 		return '';
@@ -63,7 +97,8 @@ export function renderError(error: AkuaCliError, mode: OutputMode): string {
 		return `${JSON.stringify(payload, null, 2)}\n`;
 	}
 	if (mode === 'agent') {
-		return renderToon(payload);
+		const hint = options.feedbackHint !== false && invitesFeedback(error);
+		return renderToon(hint ? { ...payload, feedback: FEEDBACK_HINT } : payload);
 	}
 
 	const lines = [`Error: ${error.message}`];

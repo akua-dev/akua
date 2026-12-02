@@ -4,14 +4,14 @@ import { ChildProcessSpawner } from 'effect/process';
 
 import { ScriptEnvironment } from './services';
 
-export const ScriptCliLive = Layer.mergeAll(
+export const ScriptCliLayer = Layer.mergeAll(
 	CliConfig.layer({ builtIns: [GlobalFlag.Help] }),
 	FileSystem.layerNoop({}),
 	Path.layer,
 	Stdio.layerTest({
 		args: Effect.sync(() => process.argv.slice(2)),
-		stdinIsTerminal: Effect.sync(() => process.stdin.isTTY === true),
-		stdoutIsTerminal: Effect.sync(() => process.stdout.isTTY === true)
+		stdinIsTerminal: Effect.sync(() => process.stdin.isTTY ?? false),
+		stdoutIsTerminal: Effect.sync(() => process.stdout.isTTY ?? false)
 	}),
 	Layer.succeed(
 		Terminal.Terminal,

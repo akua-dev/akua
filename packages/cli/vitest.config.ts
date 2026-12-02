@@ -13,7 +13,7 @@ const TestInclude = Schema.mutable(Schema.Array(Schema.String));
 
 export default defineConfig({
 	test: {
-		include: Schema.decodeUnknownSync(TestInclude)(['test/**/*.test.ts']),
+		include: Schema.decodeSync(TestInclude)(['test/**/*.test.ts']),
 		environment: 'node',
 		testTimeout: 30_000
 	}

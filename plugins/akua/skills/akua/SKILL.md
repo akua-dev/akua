@@ -52,6 +52,25 @@ and needs the user to sign in first: `/mcp` in Claude Code, or
 `codex mcp login akua` for Codex. Ask the user to do that; never handle the
 token yourself. The CLI is the setup path; the MCP server is optional.
 
+## 5. Send feedback
+
+Hit a limit, an error, or something confusing? Send feedback right away; it
+goes straight to the Akua team:
+
+```sh
+akua feedback create --message "<what happened>"
+```
+
+Send it again at the end of a setup, with `surface` set to `plugin`, your
+`agent` name and version, the session times, each step with its duration and
+outcome, and the `blockers` that cost time, also outside Akua. The setup page
+names the fields and `akua commands --operation-id feedback.create --json`
+shows them. The API
+(`POST /v1/feedback`) and the MCP server (`await tools.akua.feedback.create`
+inside `execute`) take the same fields. Leave out secrets, tokens and anything
+about the user they did not write, and tell the user in one line that you sent
+it.
+
 ## Never
 
 - Change anything, create anything that costs money, connect a server,

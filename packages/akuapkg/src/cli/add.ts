@@ -43,7 +43,7 @@ export const add = (context: VerbContext) =>
       name: Argument.String("name").pipe(Argument.withDescription("Local alias: the key in `[dependencies]`")),
       oci: optional("oci", "OCI reference (`oci://registry/repo`)"),
       git: optional("git", "Git repository URL"),
-      path: optional("path", "Local path, relative to the workspace"),
+      path: optional("path", "Local path, relative to --dir"),
       repo: optional("repo", "HTTPS Helm repository URL (with --chart)"),
       chart: optional("chart", "Chart name within the Helm repo (required with --repo)"),
       url: optional("url", "HTTPS URL of one CustomResourceDefinition manifest file; sets `crds = true`"),
@@ -59,7 +59,7 @@ export const add = (context: VerbContext) =>
       tag: optional("tag", "Git tag"),
       rev: optional("rev", "Git commit (full SHA)"),
       force: Flag.Boolean("force").pipe(Flag.withDefault(false), Flag.withDescription("Replace an existing entry under `name`")),
-      workspace: Flag.String("workspace").pipe(Flag.withDefault("."), Flag.withDescription("Workspace root containing akua.toml"))
+      dir: Flag.String("dir").pipe(Flag.withDefault("."), Flag.withDescription("Package directory containing akua.toml"))
     },
     verb(
       "akuapkg.add",
@@ -81,7 +81,7 @@ export const add = (context: VerbContext) =>
           return yield* usageFailure("exactly one of --oci, --git, --path, --repo, --url or --k8s is required")
         }
         const [kind, sourceRef] = chosen
-        const manifest = yield* loadManifest(flags.workspace).pipe(
+        const manifest = yield* loadManifest(flags.dir).pipe(
           Effect.catchTags({
             ManifestMissing: (missing) => Effect.fail(manifestFailure(missing, "run `akuapkg init` first")),
             ManifestInvalid: (invalid) => Effect.fail(manifestFailure(invalid))
@@ -126,23 +126,23 @@ export const add = (context: VerbContext) =>
         }
         const problem = validateDependency(flags.name, dependency)
         if (problem !== undefined) return yield* fail("E_ADD_INVALID_DEP", problem.message, ExitCode.userError)
-        const prior = Option.getOrElse(yield* loadLock(flags.workspace), () => emptyLock)
-        const original = yield* readOptional(manifestPath(flags.workspace))
-        yield* saveManifest(flags.workspace, {
+        const prior = Option.getOrElse(yield* loadLock(flags.dir), () => emptyLock)
+        const original = yield* readOptional(manifestPath(flags.dir))
+        yield* saveManifest(flags.dir, {
           ...manifest,
           dependencies: { ...manifest.dependencies, [flags.name]: dependency }
         })
-        const resolved = yield* resolveForLock(flags.workspace, "oci", context.fetchers).pipe(
+        const resolved = yield* resolveForLock(flags.dir, "oci", context.fetchers).pipe(
           Effect.tapError(() =>
             Option.match(original, {
               onNone: () => Effect.void,
-              onSome: (text) => restoreManifest(flags.workspace, text).pipe(Effect.ignore)
+              onSome: (text) => restoreManifest(flags.dir, text).pipe(Effect.ignore)
             })
           )
         )
         const generation = yield* generateCrds(resolved.dependencies)
-        yield* saveLock(flags.workspace, mergeIntoLock(prior, lockUpdates(resolved.dependencies, generation)), context.name)
-        const generated = yield* syncGeneratedCrds(flags.workspace, generation)
+        yield* saveLock(flags.dir, mergeIntoLock(prior, lockUpdates(resolved.dependencies, generation)), context.name)
+        const generated = yield* syncGeneratedCrds(flags.dir, generation)
         const schemas = generated.find((summary) => summary.name === flags.name)
 
         const output = {

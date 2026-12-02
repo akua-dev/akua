@@ -1,5 +1,9 @@
-import { describe, expect, it } from '@effect/vitest';
-import { Effect } from 'effect';
+import { BunServices } from '@effect/platform-bun';
+import { expect, layer } from '@effect/vitest';
+import { Console, Effect, FileSystem } from 'effect';
+
+import { VERSION } from '../src/bin/akua';
+import { EmbeddedPackageCli } from '../src/runtime/services-live';
 
 import {
 	type FakeApi,
@@ -45,8 +49,9 @@ const api: FakeApi = (request) => {
 
 const contextHeader = (requests: readonly RecordedRequest[], path: string) =>
 	requests.find((request) => request.url.pathname === path)?.headers['akua-context'];
+const hostTests = layer(BunServices.layer);
 
-describe('verified auth status', () => {
+hostTests('verified auth status', (it) => {
 	it.effect('names the effective account in human output without session or token material', () =>
 		Effect.gen(function* () {
 			const home = yield* temporaryHome;
@@ -100,7 +105,7 @@ describe('verified auth status', () => {
 	);
 });
 
-describe('workspace context', () => {
+hostTests('workspace context', (it) => {
 	it.effect(
 		'keeps the Workspace for the same token but clears it for token login after logout',
 		() =>
@@ -189,7 +194,10 @@ describe('workspace context', () => {
 	it.effect('the --workspace flag wins over AKUA_WORKSPACE and the saved workspace', () =>
 		Effect.gen(function* () {
 			const home = yield* temporaryHome;
-			yield* writeConfigFile(home, { token: TOKEN, workspace: { id: 'ws_saved', name: 'Saved' } });
+			yield* writeConfigFile(home, {
+				token: TOKEN,
+				workspace: { id: 'ws_saved', name: 'Saved' }
+			});
 
 			const result = yield* runAkua(['clusters', 'list', '--workspace', 'ws_flag', '--json'], {
 				env: { HOME: home, AKUA_WORKSPACE: 'ws_env' },
@@ -204,7 +212,10 @@ describe('workspace context', () => {
 	it.effect('AKUA_WORKSPACE wins over the saved workspace', () =>
 		Effect.gen(function* () {
 			const home = yield* temporaryHome;
-			yield* writeConfigFile(home, { token: TOKEN, workspace: { id: 'ws_saved', name: 'Saved' } });
+			yield* writeConfigFile(home, {
+				token: TOKEN,
+				workspace: { id: 'ws_saved', name: 'Saved' }
+			});
 
 			const result = yield* runAkua(['clusters', 'list', '--json'], {
 				env: { HOME: home, AKUA_WORKSPACE: 'ws_env' },
@@ -218,7 +229,10 @@ describe('workspace context', () => {
 	it.effect('the saved workspace applies when neither flag nor environment names one', () =>
 		Effect.gen(function* () {
 			const home = yield* temporaryHome;
-			yield* writeConfigFile(home, { token: TOKEN, workspace: { id: 'ws_saved', name: 'Saved' } });
+			yield* writeConfigFile(home, {
+				token: TOKEN,
+				workspace: { id: 'ws_saved', name: 'Saved' }
+			});
 
 			const result = yield* runAkua(['clusters', 'list', '--json'], { env: { HOME: home }, api });
 
@@ -302,7 +316,7 @@ describe('workspace context', () => {
 	);
 });
 
-describe('akua workspaces use', () => {
+hostTests('akua workspaces use', (it) => {
 	it.effect('saves the resolved workspace and keeps the token and unknown keys', () =>
 		Effect.gen(function* () {
 			const home = yield* temporaryHome;
@@ -360,7 +374,10 @@ describe('akua workspaces use', () => {
 	it.effect('`akua workspaces current` reports the workspace and where it comes from', () =>
 		Effect.gen(function* () {
 			const home = yield* temporaryHome;
-			yield* writeConfigFile(home, { token: TOKEN, workspace: { id: 'ws_team', name: 'My Team' } });
+			yield* writeConfigFile(home, {
+				token: TOKEN,
+				workspace: { id: 'ws_team', name: 'My Team' }
+			});
 
 			const saved = yield* runAkua(['workspaces', 'current', '--json'], { env: { HOME: home } });
 			const overridden = yield* runAkua(['workspaces', 'current', '-w', 'ws_flag', '--json'], {
@@ -378,7 +395,7 @@ describe('akua workspaces use', () => {
 	);
 });
 
-describe('typed flags', () => {
+hostTests('typed flags', (it) => {
 	it.effect('body flags become the JSON body and path arguments fill the URL', () =>
 		Effect.gen(function* () {
 			const home = yield* temporaryHome;
@@ -533,7 +550,7 @@ describe('typed flags', () => {
 	);
 });
 
-describe('output', () => {
+hostTests('output', (it) => {
 	it.effect('--json keeps the status, command, data envelope with the API body untouched', () =>
 		Effect.gen(function* () {
 			const home = yield* temporaryHome;
@@ -640,6 +657,181 @@ describe('output', () => {
 				code: 'AKUA_AUTH_REQUIRED',
 				next_steps: [{ command: 'akua auth login' }]
 			});
+		}).pipe(Effect.scoped)
+	);
+});
+
+hostTests('akua pkg publish', (it) => {
+	/** The embedded toolchain; publishing never renders, so it has no engines. */
+	const packageCli = EmbeddedPackageCli(
+		{
+			artifacts: { worker: '', helm: '', kustomize: '', stdlib: new Map() },
+			loadAddon: () => Effect.runSync(Effect.die('publishing must not load the render addon'))
+		},
+		VERSION
+	);
+
+	/** A Package directory beside HOME, so `--dir` is the only way to reach it. */
+	const packageDirectory = Effect.fnUntraced(function* (home: string) {
+		const fs = yield* FileSystem.FileSystem;
+		const directory = `${home}/web`;
+		yield* fs.makeDirectory(directory);
+		yield* fs.writeFileString(
+			`${directory}/akua.toml`,
+			'[package]\nname = "web"\nversion = "1.0.0"\nedition = "akua.dev/v1alpha1"\n'
+		);
+		yield* fs.writeFileString(`${directory}/package.k`, 'resources = []\n');
+		return directory;
+	});
+
+	/** `akua pkg` writes its JSON through the Effect console, which the test reads. */
+	const publish = Effect.fnUntraced(function* (
+		argv: readonly string[],
+		home: string,
+		api: FakeApi = workspaceApi,
+		prefix: readonly string[] = []
+	) {
+		const lines: string[] = [];
+		const result = yield* runAkua([...prefix, 'pkg', 'publish', ...argv, '--json'], {
+			env: { HOME: home, AKUA_API_TOKEN: TOKEN, AKUA_WORKSPACE: 'ws_env' },
+			api,
+			packageCli
+		}).pipe(
+			Effect.provideService(Console.Console, {
+				...globalThis.console,
+				log: (...args: ReadonlyArray<unknown>) => void lines.push(args.join(' ')),
+				error: (...args: ReadonlyArray<unknown>) => void lines.push(args.join(' '))
+			})
+		);
+		return { ...result, output: lines.join('\n') };
+	});
+
+	/** Lists workspaces for slug lookup and refuses everything else. */
+	const workspaceApi: FakeApi = (request) =>
+		request.method === 'GET' && request.url.pathname === '/v1/workspaces'
+			? { body: workspaces }
+			: { status: 404, body: { message: 'no route' } };
+
+	it.effect('--workspace names the Workspace the Package is published into', () =>
+		Effect.gen(function* () {
+			const home = yield* temporaryHome;
+			const directory = yield* packageDirectory(home);
+			const planned = yield* publish(
+				['--dir', directory, '--workspace', 'my-team', '--plan'],
+				home
+			);
+			expect(planned.exitCode, planned.output).toBe(0);
+			const plan = JSON.parse(planned.output);
+			expect(plan.workspace_id).toBe('ws_team');
+
+			// The version is already held, so publishing only records it: no registry upload.
+			const published = yield* publish(
+				['--dir', directory, '--workspace', 'my-team'],
+				home,
+				(request) => {
+					const path = request.url.pathname;
+					if (path === '/v1/packages')
+						return {
+							body: { id: 'pkg_web', versions: [{ version: '1.0.0', status: 'published' }] }
+						};
+					if (path === '/v1/packages/pkg_web/versions') return { body: { id: 'op_publish' } };
+					if (path === '/v1/operations/op_publish:wait')
+						return {
+							body: {
+								done: true,
+								state: 'SUCCEEDED',
+								response: { package_version_id: 'pkv_web', artifact_digest: plan.layer_digest }
+							}
+						};
+					return workspaceApi(request);
+				}
+			);
+			expect(published.exitCode, published.output).toBe(0);
+			expect(JSON.parse(published.output)).toMatchObject({
+				package_id: 'pkg_web',
+				version_id: 'pkv_web'
+			});
+			const publication = published.requests.filter(
+				(request) => request.url.pathname !== '/v1/workspaces'
+			);
+			expect(publication.map((request) => request.url.pathname)).toEqual([
+				'/v1/packages',
+				'/v1/packages/pkg_web/versions',
+				'/v1/operations/op_publish:wait'
+			]);
+			for (const request of publication) expect(request.headers['akua-context']).toBe('ws_team');
+		}).pipe(Effect.scoped)
+	);
+
+	it.effect('-w and --workspace= select the Workspace too', () =>
+		Effect.gen(function* () {
+			const home = yield* temporaryHome;
+			const directory = yield* packageDirectory(home);
+			for (const flag of [['-w', 'ws_team'], ['--workspace=ws_team']]) {
+				const planned = yield* publish(['--dir', directory, ...flag, '--plan'], home);
+				expect(planned.exitCode, planned.output).toBe(0);
+				expect(JSON.parse(planned.output).workspace_id).toBe('ws_team');
+			}
+		}).pipe(Effect.scoped)
+	);
+
+	it.effect('a global Workspace before pkg selects the publish destination', () =>
+		Effect.gen(function* () {
+			const home = yield* temporaryHome;
+			const directory = yield* packageDirectory(home);
+			const planned = yield* publish(['--dir', directory, '--plan'], home, workspaceApi, [
+				'-w',
+				'my-team'
+			]);
+			expect(planned.exitCode, planned.stdout).toBe(0);
+			expect(JSON.parse(planned.output).workspace_id).toBe('ws_team');
+		}).pipe(Effect.scoped)
+	);
+
+	it.effect('publish refuses Workspace paths before contacting the API and names --dir', () =>
+		Effect.gen(function* () {
+			const home = yield* temporaryHome;
+			for (const value of ['./web', '..', '.', '/tmp/web', 'apps/web', 'C:\\web']) {
+				const result = yield* publish(['--workspace', value], home);
+				expect(result.exitCode, value).toBe(2);
+				expect(JSON.parse(result.stdout).error.message).toContain('--dir');
+				expect(result.requests).toEqual([]);
+			}
+		}).pipe(Effect.scoped)
+	);
+
+	it.effect('--workspace without a value is an error, not the next flag', () =>
+		Effect.gen(function* () {
+			const home = yield* temporaryHome;
+			const directory = yield* packageDirectory(home);
+			const planned = yield* publish(['--dir', directory, '--workspace', '--plan'], home);
+			expect(planned.exitCode).toBe(1);
+			expect(JSON.parse(planned.output).message).toContain('Missing value for --workspace.');
+			expect(planned.requests).toEqual([]);
+		}).pipe(Effect.scoped)
+	);
+
+	it.effect('without --workspace, AKUA_WORKSPACE still selects the Workspace', () =>
+		Effect.gen(function* () {
+			const home = yield* temporaryHome;
+			const directory = yield* packageDirectory(home);
+			const planned = yield* publish(['--dir', directory, '--plan'], home);
+			expect(planned.exitCode, planned.output).toBe(0);
+			expect(JSON.parse(planned.output).workspace_id).toBe('ws_env');
+		}).pipe(Effect.scoped)
+	);
+
+	it.effect('package commands without a hosted Workspace refuse --workspace and name --dir', () =>
+		Effect.gen(function* () {
+			const home = yield* temporaryHome;
+			const result = yield* runAkua(['pkg', 'check', '--workspace', './web', '--json'], {
+				env: { HOME: home },
+				packageCli
+			});
+			expect(result.exitCode).toBe(2);
+			const error = JSON.parse(result.stdout).error;
+			expect(error.code).toBe('AKUA_USAGE_ERROR');
+			expect(error.message).toContain('--dir');
 		}).pipe(Effect.scoped)
 	);
 });

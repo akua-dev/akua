@@ -10,6 +10,7 @@ import {
 import { parseLock } from "../lockfile"
 import { parseManifest } from "../manifest"
 import type { LintIssue } from "../schemas"
+import { sensitiveChecks } from "../sensitive-checks"
 import { bareTree, RenderWorker } from "../worker"
 import type { VerbContext } from "./context"
 import { joinPath, readOptional } from "./files"
@@ -113,8 +114,17 @@ const checkPackage = Effect.fnUntraced(function*(
     const tree = yield* worker.prepare({ workspace: request.workspace, filename, files, options: { offline: true } })
       .pipe(Effect.orElseSucceed(() => bareTree(filename, files)))
     // Diagnostics name the absolute path.
-    const issues = yield* worker.lint({ tree, filename: path.resolve(request.packagePath) })
-    if (issues.length > 0) return { issues, inputs: undefined }
+    const lintIssues = yield* worker.lint({ tree, filename: path.resolve(request.packagePath) })
+    if (lintIssues.length > 0) return { issues: lintIssues, inputs: undefined }
+    // An install host renders a sensitive input as a placeholder: a check on its value cannot hold.
+    const issues = sensitiveChecks(request.source).map((found): LintIssue => ({
+      level: "Error",
+      code: "E_CHECK_SENSITIVE_INPUT",
+      message: found.message,
+      file: path.resolve(request.packagePath),
+      line: found.line,
+      column: found.column
+    }))
     // A Package without an `Input` schema takes no inputs; `export` refuses it.
     if (!/^schema\s+Input\b/m.test(request.source)) return { issues, inputs: contract({}) }
     const inputs = yield* worker.exportSchema({ filename, tree, format: "json-schema" }).pipe(
@@ -131,28 +141,29 @@ const checkPackage = Effect.fnUntraced(function*(
 
 /**
  * The one fast local check: the manifest, the lockfile and the Package
- * (KCL syntax and imports), and the Package's input contract, without
- * running anything. The Package's imports resolve against its dependencies
- * (offline), so `import charts.<name>` does not fail a check.
+ * (KCL syntax and imports, and `check:` blocks that read a sensitive input),
+ * and the Package's input contract, without running anything. The
+ * Package's imports resolve against its dependencies (offline), so
+ * `import charts.<name>` does not fail a check.
  */
 export const check = (context: VerbContext) =>
   Command.make(
     "check",
     {
       ...universal,
-      workspace: Flag.String("workspace").pipe(Flag.withDefault("."), Flag.withDescription("Workspace root")),
+      dir: Flag.String("dir").pipe(Flag.withDefault("."), Flag.withDescription("Package directory containing akua.toml")),
       packagePath: Flag.String("package").pipe(
         Flag.withDefault("./package.k"),
-        Flag.withDescription("The Package.k, relative to the workspace")
+        Flag.withDescription("The Package.k, relative to --dir")
       )
     },
     verb(
       "akuapkg.check",
       "reads",
       Effect.fnUntraced(function*(flags, mode) {
-        const manifestPath = joinPath(flags.workspace, "akua.toml")
-        const lockPath = joinPath(flags.workspace, "akua.lock")
-        const packagePath = joinPath(flags.workspace, flags.packagePath)
+        const manifestPath = joinPath(flags.dir, "akua.toml")
+        const lockPath = joinPath(flags.dir, "akua.lock")
+        const packagePath = joinPath(flags.dir, flags.packagePath)
         const manifest = yield* readOptional(manifestPath)
         const lock = yield* readOptional(lockPath)
         const source = yield* readOptional(packagePath)
@@ -177,7 +188,7 @@ export const check = (context: VerbContext) =>
           )
         }
         if (Option.isSome(source)) {
-          const result = yield* checkPackage({ workspace: flags.workspace, packagePath, source: source.value }).pipe(
+          const result = yield* checkPackage({ workspace: flags.dir, packagePath, source: source.value }).pipe(
             Effect.map(({ issues, inputs }) => ({
               check: issues.length === 0 ? passed("package") : failed("package", `${issues.length} lint issue(s)`, issues),
               inputs
@@ -197,5 +208,5 @@ export const check = (context: VerbContext) =>
       })
     )
   ).pipe(Command.withDescription(
-    "Fast local check: manifest, lockfile, KCL syntax and imports, and the Package's input contract (sensitive and install-provided inputs)"
+    "Fast local check: manifest, lockfile, KCL syntax and imports, checks that read a sensitive input, and the Package's input contract (sensitive and install-provided inputs)"
   ))

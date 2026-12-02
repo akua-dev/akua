@@ -64,16 +64,23 @@ filegroup(
 )
 
 # Hand-written TypeScript: everything but the generated API contract.
+_HANDWRITTEN_TS = glob(
+    [
+        "scripts/**/*.ts",
+        "src/**/*.ts",
+        "test/**/*.ts",
+    ],
+    exclude = ["src/generated/**"],
+) + ["vitest.config.ts"]
+
+exports_files(
+    _HANDWRITTEN_TS,
+    visibility = ["//visibility:public"],
+)
+
 filegroup(
     name = "handwritten_ts",
-    srcs = glob(
-        [
-            "scripts/**/*.ts",
-            "src/**/*.ts",
-            "test/**/*.ts",
-        ],
-        exclude = ["src/generated/**"],
-    ) + ["vitest.config.ts"],
+    srcs = _HANDWRITTEN_TS,
     visibility = ["//visibility:public"],
 )
 
@@ -154,11 +161,17 @@ copy_to_bin(
 )
 
 copy_to_bin(
+    name = "tsconfig_bin",
+    srcs = ["tsconfig.json"],
+    visibility = ["//visibility:public"],
+)
+
+copy_to_bin(
     name = "metadata_bin",
     srcs = [
         "package.json",
-        "tsconfig.json",
         ":docs",
+        ":tsconfig_bin",
     ],
     visibility = ["//visibility:public"],
 )

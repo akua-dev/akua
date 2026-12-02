@@ -28,7 +28,7 @@ export const sign = (context: VerbContext) =>
         Flag.optional,
         Flag.withDescription("PEM PKCS#8 P-256 private key; defaults to akua.toml [signing].cosign_private_key")
       ),
-      workspace: Flag.String("workspace").pipe(Flag.withDefault("."), Flag.withDescription("Workspace root containing akua.toml")),
+      dir: Flag.String("dir").pipe(Flag.withDefault("."), Flag.withDescription("Package directory containing akua.toml")),
       out: Flag.String("out").pipe(Flag.optional, Flag.withDescription("Sidecar path; defaults to <tarball>.akuasig"))
     },
     verb(
@@ -47,7 +47,7 @@ export const sign = (context: VerbContext) =>
         const { manifestDigest } = publishDigests(tarball, context.version)
         const keyPath = Option.isSome(flags.key)
           ? flags.key.value
-          : yield* loadManifestForLock(flags.workspace).pipe(
+          : yield* loadManifestForLock(flags.dir).pipe(
             Effect.flatMap((manifest) =>
               manifest.signing?.cosign_private_key === undefined
                 ? Effect.fail(
@@ -57,7 +57,7 @@ export const sign = (context: VerbContext) =>
                     ExitCode.userError
                   )
                 )
-                : Effect.succeed(joinPath(flags.workspace, manifest.signing.cosign_private_key))
+                : Effect.succeed(joinPath(flags.dir, manifest.signing.cosign_private_key))
             )
           )
         const key = new TextDecoder().decode(yield* read("signing key", keyPath))

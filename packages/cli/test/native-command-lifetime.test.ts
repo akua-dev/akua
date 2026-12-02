@@ -1,6 +1,6 @@
 import { BunServices } from '@effect/platform-bun';
-import { describe, expect, it } from '@effect/vitest';
-import { Effect, FileSystem, Layer, PlatformError } from 'effect';
+import { expect, layer } from '@effect/vitest';
+import { Context, Effect, FileSystem, Layer, PlatformError } from 'effect';
 import type { InstanceOptions, Outcome } from '@akua-dev/wasm-sandbox';
 import { WasmHost } from '@akua-dev/sdk/host';
 import { NativeWasmHost } from '@akua-dev/sdk/host-native';
@@ -8,7 +8,7 @@ import { NativeSandbox } from '@akua-dev/sdk/native';
 
 // Windows refuses directory removal while WASI still owns a preopen handle.
 // Model that OS boundary while exercising the real mount and command adapter.
-describe('native command lifetime', () => {
+layer(BunServices.layer)('native command lifetime', (it) => {
 	for (const outcome of [{ _tag: 'Exited', code: 0 }, { _tag: 'OutOfFuel' }] satisfies Outcome[]) {
 		it.effect(`releases preopens before directory cleanup after ${outcome._tag}`, () =>
 			Effect.gen(function* () {
@@ -71,7 +71,7 @@ describe('native command lifetime', () => {
 				);
 				const result = yield* Effect.scoped(
 					Effect.gen(function* () {
-						const host = yield* WasmHost;
+						const host = Context.get(yield* Layer.build(hostLayer), WasmHost);
 						const tree = yield* host.mount(new Map([['Package.k', Buffer.from('resources = []')]]));
 						const command = yield* host.command('worker', Bun.zstdCompressSync(Buffer.alloc(0)));
 						return yield* Effect.exit(
@@ -81,11 +81,11 @@ describe('native command lifetime', () => {
 								kclPlugin: () => ''
 							})
 						);
-					}).pipe(Effect.provide(hostLayer))
+					})
 				);
 				expect(result._tag).toBe(outcome._tag === 'Exited' ? 'Success' : 'Failure');
 				for (const directory of directories) expect(yield* fs.exists(directory)).toBe(false);
-			}).pipe(Effect.provide(BunServices.layer))
+			})
 		);
 	}
 });

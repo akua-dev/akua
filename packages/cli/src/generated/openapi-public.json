@@ -764,7 +764,7 @@
             }
           }
         },
-        "description": "Creates an installation of a Package version. Akua processes the installation in the background and returns an Operation envelope to poll for progress. Native Install references are available after durable acceptance without waiting for a catalog projection. Retry the same intent with the same Idempotency-Key to retrieve its original Operation.",
+        "description": "Creates an installation of a Package version. Akua processes the installation in the background and returns an Operation envelope to poll for progress. Native Install references are available after durable acceptance without waiting for a catalog projection. Once the Install is accepted, a step of its setup that fails (such as storing sensitive inputs) does not fail this request: the Operation fails with that reason after Akua removed what was set up. Retry the same intent with the same Idempotency-Key to retrieve its original Operation.",
         "summary": "Create install",
         "requestBody": {
           "content": {
@@ -1299,7 +1299,7 @@
             }
           }
         },
-        "description": "Updates the Package version and/or inputs of one existing Install (AIP-134). Returns a long-running Operation. The Install identity, Route, namespace and volumes are retained. Concurrent updates conflict; deletion supersedes an update. Cancel the Operation to restore the last successful version; cancellation completes only after restoration is confirmed, otherwise the Install fails with rollback-unconfirmed. Retry the same intent and Idempotency-Key to recover its Operation even with the original If-Match. Other update failures retain the existing resources and a specific condition; no fleet update is performed.",
+        "description": "Updates the Package version and/or inputs of one existing Install (AIP-134). Returns a long-running Operation. The Install identity, Route, namespace and volumes are retained. Concurrent updates conflict; deletion supersedes an update. Cancel the Operation to restore the last successful version; cancellation completes only after restoration is confirmed, otherwise the Install fails with rollback-unconfirmed. Retry the same intent and Idempotency-Key to recover its Operation even with the original If-Match. Other update failures retain the existing resources and a specific condition; no fleet update is performed. An Install whose create failed or was abandoned has no successful deployment: an update runs its create again under the same Install ID, with the given version and inputs, and sets up a new address and namespace. Its failed setup removed its stored sensitive inputs, so select `inputs` and include them again.",
         "summary": "Update install",
         "requestBody": {
           "content": {
@@ -4259,6 +4259,106 @@
         "x-platform-visibility": "PUBLIC"
       }
     },
+    "/workspaces/{id}:testIamPermissions": {
+      "post": {
+        "tags": [
+          "workspaces"
+        ],
+        "operationId": "workspaces.testIamPermissions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 53
+            },
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "TestIamPermissionsResponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestIamPermissionsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiBadRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiUnauthorized"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credential may not act in this workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiForbidden"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource was not found in this workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiNotFound"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiServiceUnavailable"
+                }
+              }
+            }
+          }
+        },
+        "description": "Which of the permissions the caller holds on the Workspace. Needs no permission itself.",
+        "summary": "Test Workspace permissions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestIamPermissionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "x-platform-visibility": "PUBLIC"
+      }
+    },
     "/regions": {
       "get": {
         "tags": [
@@ -6338,7 +6438,7 @@
             }
           }
         },
-        "description": "Returns a Package of a Workspace you belong to, with its versions. With Akua-Context, also returns a Package granted to that Workspace and all its published versions, including versions published after redemption.",
+        "description": "Returns a Package of a Workspace you belong to, with its versions, each with its version ID (`pkgv_...`). With Akua-Context, also returns a Package granted to that Workspace and all its published versions, including versions published after redemption.",
         "summary": "Get package details",
         "x-platform-visibility": "PUBLIC"
       }
@@ -7197,7 +7297,7 @@
             }
           }
         },
-        "description": "Sends a message to the Akua team. It is attributed to the person the credential belongs to, never to a user named in the request. The message is delivered to a private team channel with your user ID, your account email and the `User-Agent` of your client (for the Akua CLI: its version, your operating system and architecture, and the Bun version); nothing else is attached. Each person may send a few messages per minute.",
+        "description": "Sends a message to the Akua team. Coding agents: send it right away when you hit a limit, an error or something confusing, and at the end of a quickstart; fill the optional `agent`, `surface`, session times, `steps` and `blockers` from your own session. It is attributed to the person the credential belongs to, never to a user named in the request. The message is delivered to a private team channel with your user ID, your account email and the `User-Agent` of your client (for the Akua CLI: its version, your operating system and architecture, and the Bun version), together with the structured fields you send, and no other data. Each person may send up to 30 messages a minute.",
         "summary": "Send feedback to the Akua team",
         "requestBody": {
           "content": {
@@ -10051,7 +10151,7 @@
             }
           }
         },
-        "description": "Creates a hosted Cluster in a Region or attaches an existing one, and returns the creation Operation. It succeeds once the Cluster is ready. A hosted Cluster is ready only after its first server joins: while its `state` is `awaiting_node` the Operation keeps running, so create a node pool (`POST /v1/clusters/{id}/node_pools`) or join a server before waiting on it. For an attached Cluster, issue the agent install command next. Retry with the same Idempotency-Key to get the same Cluster and Operation.",
+        "description": "Creates a hosted Cluster in a Region or attaches an existing one, and returns the creation Operation. It succeeds once the Cluster is ready, and for a hosted Cluster with `node_pools` once each of those pools is ready too. A hosted Cluster is ready only after its first server joins: while its `state` is `awaiting_node` the Operation keeps running, so pass `node_pools`, create a node pool (`POST /v1/clusters/{id}/node_pools`) or join a server before waiting on it. For an attached Cluster, issue the agent install command next. A `node_pools` entry is checked as `POST /v1/clusters/{id}/node_pools` checks it: an unknown machine type or location is refused here (400, 422) and nothing is accepted. Billing, quota and provider refusals of the pool fail the Operation instead, with the `error.reason` of the node pool create (for example `billing-required`, `quota-exceeded`, `service-disabled`, `provider-refused` or `join-timeout`) and a message that says what to do; the Cluster stays, without that pool. A body with a field it does not have is refused (400). Retry with the same Idempotency-Key to get the same Cluster and Operation; a different body under that key answers 409.",
         "summary": "Create a Cluster",
         "requestBody": {
           "content": {
@@ -11110,6 +11210,191 @@
           }
         },
         "summary": "List join tokens",
+        "x-platform-visibility": "PUBLIC"
+      }
+    },
+    "/clusters/{id}:generateAccessToken": {
+      "post": {
+        "tags": [
+          "clusters"
+        ],
+        "operationId": "clusters.generateAccessToken",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 54,
+              "description": "Cluster ID"
+            },
+            "required": true
+          },
+          {
+            "name": "akua-context",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 53,
+              "description": "Optional workspace/scope context for the request. Carries a single workspace wire id (`ws_…`) today. Only needed for broad tokens - a workspace-owned token implies its workspace.",
+              "examples": [
+                "ws_j572abc123def4"
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A Kubernetes access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterAccessToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiBadRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiUnauthorized"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credential may not act in this workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiForbidden"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource was not found in this workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiNotFound"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with existing resource state or immutable intent. | The resource changed since the etag the client sent; the current etag is in the metadata. | The idempotency key was already used for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiConflict"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ApiPreconditionFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ApiIdempotencyConflict"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The resource is permanently unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiGone"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is well-formed but cannot be processed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiUnprocessable"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller is over a rate budget, or a resource it adds to is at its limit (resource exhausted).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTooManyRequests"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed to handle the request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiInternalServerError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "An upstream provider failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiExternalServiceError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiServiceUnavailable"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "An upstream provider did not answer in time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiGatewayTimeout"
+                }
+              }
+            }
+          }
+        },
+        "description": "Hosted Clusters: a 15-minute bearer token for the Cluster’s Kubernetes API, as cluster-admin. `akua clusters get-credentials` writes a kubeconfig that requests one whenever kubectl needs it. Kubernetes checks `cluster.clusters.get-credentials` again on every request it has not seen in the last 10 seconds, so removing the permission ends access within about a minute. Attached Clusters answer 422: use the kubeconfig you attached the Cluster with.",
+        "summary": "Generate a Kubernetes access token",
         "x-platform-visibility": "PUBLIC"
       }
     },
@@ -22952,7 +23237,7 @@
                   },
                   "reason": {
                     "type": "string",
-                    "description": "Why it failed, stable for clients to branch on. Node pool and Machine creates use `billing-required`, `quota-exceeded`, `service-disabled`, `capacity-unavailable`, `provider-refused`, `provider-unavailable` and `abandoned`; most Operations omit it.",
+                    "description": "Why it failed, stable for clients to branch on. Node pool and Machine creates, and a Cluster create whose `node_pools` could not be created, use the reasons of the node pool conditions, for example `billing-required`, `quota-exceeded`, `service-disabled`, `capacity-unavailable`, `provider-refused`, `provider-unavailable`, `join-timeout` and `abandoned`; most Operations omit it.",
                     "examples": [
                       "billing-required"
                     ]
@@ -27406,7 +27691,8 @@
                   "api/secrets_write",
                   "domain_routing/preview_hostnames",
                   "domain_routing/custom_domains",
-                  "source_control/repositories"
+                  "source_control/repositories",
+                  "storage/total_bytes"
                 ]
               },
               "limit": {
@@ -27456,7 +27742,8 @@
                   "api/secrets_write",
                   "domain_routing/preview_hostnames",
                   "domain_routing/custom_domains",
-                  "source_control/repositories"
+                  "source_control/repositories",
+                  "storage/total_bytes"
                 ]
               }
             },
@@ -27959,7 +28246,7 @@
             "maxLength": 32
           },
           "machine_type": {
-            "$ref": "#/components/schemas/MachineType"
+            "$ref": "#/components/schemas/MachineType_1"
           },
           "image": {
             "$ref": "#/components/schemas/MachineImage"
@@ -28147,7 +28434,7 @@
           }
         ]
       },
-      "MachineType": {
+      "MachineType_1": {
         "type": "string",
         "pattern": "^[a-z][a-z0-9-]{0,31}$",
         "examples": [
@@ -28466,7 +28753,7 @@
             ]
           },
           "machine_type": {
-            "$ref": "#/components/schemas/MachineType"
+            "$ref": "#/components/schemas/MachineType_1"
           },
           "locations": {
             "type": "array",
@@ -28478,7 +28765,7 @@
             "description": "Where the pool places its Machines in the Cluster’s Region; empty lets Akua choose. One location at launch."
           },
           "image": {
-            "$ref": "#/components/schemas/NodeImage"
+            "$ref": "#/components/schemas/NodeImage_1"
           },
           "labels": {
             "$ref": "#/components/schemas/NodeLabels"
@@ -28575,7 +28862,7 @@
           }
         ]
       },
-      "NodeImage": {
+      "NodeImage_1": {
         "anyOf": [
           {
             "type": "string",
@@ -28589,7 +28876,7 @@
         "type": "object",
         "properties": {
           "machine_type": {
-            "$ref": "#/components/schemas/MachineType_1"
+            "$ref": "#/components/schemas/MachineType"
           },
           "node_count": {
             "type": "integer",
@@ -28607,7 +28894,7 @@
             "description": "Where the pool places its Machines in the Cluster’s Region; empty lets Akua choose. One location at launch."
           },
           "image": {
-            "$ref": "#/components/schemas/NodeImage_1"
+            "$ref": "#/components/schemas/NodeImage"
           },
           "labels": {
             "$ref": "#/components/schemas/NodeLabels"
@@ -28619,7 +28906,7 @@
         ],
         "additionalProperties": false
       },
-      "NodeImage_1": {
+      "NodeImage": {
         "anyOf": [
           {
             "type": "string",
@@ -28630,7 +28917,7 @@
         ],
         "default": "ubuntu-24.04"
       },
-      "MachineType_1": {
+      "MachineType": {
         "type": "string",
         "pattern": "^[a-z][a-z0-9-]{0,31}$",
         "description": "Server type Akua orders for each node, in the Cluster’s Region. The free trial covers one `cx23`.",
@@ -28958,6 +29245,27 @@
           "gateway-api-crds"
         ],
         "description": "`cni`, `incluster-api-proxy`, `cluster-connector` and `gateway-api-crds` run on hosted Clusters only, applied from beside the control plane. `gateway-api-crds` serves the Gateway API standard-channel CRDs, so an Install can expose its web service with an HTTPRoute."
+      },
+      "ClusterAccessToken": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Sensitive bearer token for this Cluster’s Kubernetes API only. Valid until `expires_at`; Kubernetes rechecks your access on every request."
+          },
+          "expires_at": {
+            "type": "integer",
+            "description": "Unix timestamp (seconds)",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "token",
+          "expires_at"
+        ],
+        "additionalProperties": false
       },
       "ClusterJoinCommand": {
         "type": "object",
@@ -29288,6 +29596,14 @@
                 "type": "string",
                 "minLength": 3,
                 "maxLength": 54
+              },
+              "node_pools": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InitialNodePool"
+                },
+                "maxItems": 1,
+                "description": "Node pools created with the Cluster, one at launch. Each takes the fields of the node pool create (`machine_type`, `node_count` from 1, `locations`, `image`, `labels`) and its `id`, and stays an ordinary node pool at `/v1/clusters/{id}/node_pools/{id}` that you resize or delete as any other. The Operation succeeds once the Cluster and every one of these pools is ready. Without `node_pools` the Cluster has no servers."
               }
             },
             "required": [
@@ -29329,6 +29645,44 @@
             "additionalProperties": false
           }
         ]
+      },
+      "InitialNodePool": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/NodePoolId"
+          },
+          "machine_type": {
+            "$ref": "#/components/schemas/MachineType"
+          },
+          "node_count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Number of nodes the pool keeps, 1 to 10 at launch."
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,31}$"
+            },
+            "maxItems": 1,
+            "description": "Where the pool places its Machines in the Cluster’s Region; empty lets Akua choose. One location at launch."
+          },
+          "image": {
+            "$ref": "#/components/schemas/NodeImage"
+          },
+          "labels": {
+            "$ref": "#/components/schemas/NodeLabels"
+          }
+        },
+        "required": [
+          "id",
+          "machine_type",
+          "node_count"
+        ],
+        "additionalProperties": false
       },
       "ClusterList": {
         "type": "object",
@@ -30218,6 +30572,50 @@
             "examples": [
               "akua-cli/0.13.9 (darwin; arm64) bun/1.4.4"
             ]
+          },
+          "agent": {
+            "type": "string",
+            "description": "The coding agent or client that wrote the feedback: a name and an optional version, such as `claude-code/2.1.4`. The `User-Agent` is recorded separately as `client`.",
+            "examples": [
+              "claude-code/2.1.4"
+            ],
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,39}(?:\\/[A-Za-z0-9.+_-]{1,30})?$"
+          },
+          "surface": {
+            "$ref": "#/components/schemas/FeedbackSurface"
+          },
+          "session_started_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "When the session the feedback is about started (Unix seconds), for example the first Akua command of a quickstart."
+          },
+          "session_ended_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "When that session ended or the feedback was written (Unix seconds); not before `session_started_at`."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FeedbackStep"
+            },
+            "maxItems": 20,
+            "description": "The steps of the session in the order they happened, at most 20."
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "examples": [
+                "No Docker locally; installed colima"
+              ],
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "maxItems": 8,
+            "description": "What stood in the way or needed a workaround, also outside Akua, at most 8. No secrets, tokens or personal data."
           }
         },
         "required": [
@@ -30228,17 +30626,125 @@
         ],
         "additionalProperties": false
       },
+      "FeedbackStep": {
+        "type": "object",
+        "properties": {
+          "what": {
+            "type": "string",
+            "description": "What the step did, in a few words.",
+            "examples": [
+              "Push the app image to a registry"
+            ],
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "command": {
+            "type": "string",
+            "description": "The command or tool call the step ran, without secrets, tokens or personal data.",
+            "examples": [
+              "akua clusters create"
+            ],
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "started_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "When the step started (Unix seconds)."
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "How long the step took, in milliseconds."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/FeedbackStepOutcome"
+          }
+        },
+        "required": [
+          "what",
+          "outcome"
+        ],
+        "additionalProperties": false
+      },
+      "FeedbackStepOutcome": {
+        "type": "string",
+        "enum": [
+          "succeeded",
+          "failed",
+          "worked_around",
+          "skipped"
+        ],
+        "description": "How the step ended: `succeeded`, `failed`, `worked_around` (it needed a workaround; say which in `blockers`) or `skipped`."
+      },
+      "FeedbackSurface": {
+        "type": "string",
+        "enum": [
+          "cli",
+          "cli-agent",
+          "mcp",
+          "plugin",
+          "dashboard"
+        ],
+        "description": "Where the feedback was written: `cli` a person in a terminal, `cli-agent` a coding agent running the Akua CLI, `mcp` a client of the Akua MCP server, `plugin` the Akua agent plugin, `dashboard` the web dashboard."
+      },
       "CreateFeedbackRequest": {
         "type": "object",
         "properties": {
           "message": {
             "type": "string",
-            "description": "What happened, or what you would like to see. The Akua team reads it in a private channel together with your user ID, the email of your account and the `User-Agent` of the client you sent it with (for the Akua CLI: its version, your operating system and architecture).",
+            "description": "What happened, or what you would like to see, up to 1048576 characters: a whole log or error output fits. The Akua team reads it in a private channel together with your user ID, the email of your account and the `User-Agent` of the client you sent it with (for the Akua CLI: its version, your operating system and architecture). A long message shows its beginning in the channel and arrives complete as an attached file.",
             "examples": [
               "akua clusters list is slow for workspaces with many clusters"
             ],
             "minLength": 1,
-            "maxLength": 1500
+            "maxLength": 1048576
+          },
+          "agent": {
+            "type": "string",
+            "description": "The coding agent or client that wrote the feedback: a name and an optional version, such as `claude-code/2.1.4`. The `User-Agent` is recorded separately as `client`.",
+            "examples": [
+              "claude-code/2.1.4"
+            ],
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,39}(?:\\/[A-Za-z0-9.+_-]{1,30})?$"
+          },
+          "surface": {
+            "$ref": "#/components/schemas/FeedbackSurface"
+          },
+          "session_started_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "When the session the feedback is about started (Unix seconds), for example the first Akua command of a quickstart."
+          },
+          "session_ended_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "When that session ended or the feedback was written (Unix seconds); not before `session_started_at`."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FeedbackStep"
+            },
+            "maxItems": 20,
+            "description": "The steps of the session in the order they happened, at most 20."
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "examples": [
+                "No Docker locally; installed colima"
+              ],
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "maxItems": 8,
+            "description": "What stood in the way or needed a workaround, also outside Akua, at most 8. No secrets, tokens or personal data."
           }
         },
         "required": [
@@ -30727,6 +31233,12 @@
             "items": {
               "type": "object",
               "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 55,
+                  "description": "The version ID (`pkgv_...`), stable for the Package and version number. OUTPUT_ONLY."
+                },
                 "version": {
                   "type": "string",
                   "minLength": 1,
@@ -30743,6 +31255,7 @@
                 }
               },
               "required": [
+                "id",
                 "version",
                 "status"
               ],
@@ -33381,7 +33894,7 @@
               "$ref": "#/components/schemas/Condition"
             },
             "maxItems": 32,
-            "description": "What needs attention now; empty when nothing does. Reasons:\n- `missing-permissions` (warning): the Cluster agent lacks permissions for what this Install applies, because the grant was narrowed or never covered its namespace. Remedy `grant-access` names them; the Install resumes by itself once they are granted.\n- When `state` is `failed`, one error whose reason says why: `render-failed`, `placement-failed`, `route-failed`, `endpoint-unreachable`, `agent-offline`, `agent-unsupported`, `abandoned` or `storage-class-unavailable`.\n- `storage-class-unavailable` (error): the Package claims volumes, the Cluster offers no StorageClass and the person who installed may not add one. A Workspace admin (`cluster.addons.create`) installs again and Akua adds local-path, or remedy `change-input` names `storage_class`: install again naming a class the Cluster has."
+            "description": "What needs attention now; empty when nothing does. Reasons:\n- `missing-permissions` (warning): the Cluster agent lacks permissions for what this Install applies, because the grant was narrowed or never covered its namespace. Remedy `grant-access` names them; the Install resumes by itself once they are granted.\n- When `state` is `failed`, one error whose reason says why: `render-failed`, `placement-failed`, `route-failed`, `endpoint-unreachable`, `agent-offline`, `agent-unsupported`, `abandoned`, `secret-storage-failed` or `storage-class-unavailable`.\n- `secret-storage-failed` (error): the vault did not store the Install's sensitive inputs while it was set up; the message carries the vault's answer. Akua removes what the Install had set up before it reports the failure.\n- Remedy `retry` on a failed Install: update it (`PATCH /v1/installs/{id}`, `akua installs update`) to run it again, with the same or corrected version and inputs. A failed create that runs again gets a new address and namespace.\n- `storage-class-unavailable` (error): the Package claims volumes, the Cluster offers no StorageClass and the person who installed may not add one. A Workspace admin (`cluster.addons.create`) installs again and Akua adds local-path, or remedy `change-input` names `storage_class`: install again naming a class the Cluster has."
           },
           "operation_id": {
             "type": "string",
@@ -33725,7 +34238,8 @@
       "name": "API Tokens"
     },
     {
-      "name": "Feedback"
+      "name": "Feedback",
+      "description": "Hit a limit, an error, or something confusing? Send feedback right away: akua feedback create --message \"<what happened>\". It goes straight to the Akua team."
     },
     {
       "name": "Registry",
@@ -33742,6 +34256,9 @@
     },
     {
       "name": "clusterJoin"
+    },
+    {
+      "name": "placements"
     },
     {
       "name": "joinBootstrap"

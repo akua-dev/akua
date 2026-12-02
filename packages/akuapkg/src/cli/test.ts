@@ -250,7 +250,7 @@ export const test = (context: VerbContext) =>
     "test",
     {
       ...universal,
-      workspace: Flag.String("workspace").pipe(Flag.withDefault("."), Flag.withDescription("Workspace root")),
+      dir: Flag.String("dir").pipe(Flag.withDefault("."), Flag.withDescription("Package directory containing akua.toml")),
       golden: Flag.Boolean("golden").pipe(
         Flag.withDefault(false),
         Flag.withDescription("Run golden snapshot tests in addition to assertion tests")
@@ -265,9 +265,9 @@ export const test = (context: VerbContext) =>
       (flags) => flags.updateSnapshots,
       Effect.fnUntraced(function*(flags, mode) {
         const run = Effect.gen(function*() {
-          const report = yield* assertions(flags.workspace)
+          const report = yield* assertions(flags.dir)
           const goldenReport = flags.golden || flags.updateSnapshots
-            ? yield* golden(flags.workspace, flags.updateSnapshots)
+            ? yield* golden(flags.dir, flags.updateSnapshots)
             : undefined
           return { report, goldenReport }
         })

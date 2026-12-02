@@ -12,7 +12,10 @@ export type InputIssue = typeof InputIssue.Type;
  * operation keeps the command boundary to a single `catchTag`; `reason`
  * tells the renderer which next action to suggest.
  */
-export class OperationFailure extends Schema.TaggedError<OperationFailure>()('OperationFailure', {
+export class OperationFailure extends Schema.TaggedError<
+	OperationFailure,
+	{ readonly brand: unique symbol }
+>()('OperationFailure', {
 	cause: Schema.optionalKey(Schema.Defect()),
 	operationId: Schema.String,
 	reason: Schema.Literals([

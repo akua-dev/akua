@@ -1,5 +1,5 @@
 import { BunCrypto, BunServices } from '@effect/platform-bun';
-import { Console as EffectConsole, Effect, Layer, Option, Ref, Result } from 'effect';
+import { Console as EffectConsole, Effect, Layer, Option, Ref, Result, type Scope } from 'effect';
 import { CliConfig, CliError, CliOutput, Command, GlobalFlag } from 'effect/cli';
 
 import { ApiClient } from '../api/client';
@@ -7,10 +7,12 @@ import type { ApiContract } from '../api/contract';
 import { contract } from '../generated/contract.gen';
 import { runCli } from '../runtime/effect-runtime';
 import { packageCommandError, UsageFailure } from '../runtime/errors';
+import { withCliSurface } from '../runtime/http-client-live';
 import { detectOutputMode, type OutputMode } from '../runtime/mode';
 import { renderSuccess } from '../runtime/render';
 import { Console, type CliServices, PackageCli } from '../runtime/services';
 import { authCommand, authCommands } from './auth';
+import { clusterCredentialCommands } from './clusters';
 import { resourceCommands } from './api-commands';
 import { discoveryCommand } from './discovery';
 import { docsCommand, docsHelp } from './docs';
@@ -18,13 +20,14 @@ import { Invocation } from './invocation';
 import { akua } from './root';
 import { updateCommand, withUpdateNotice } from './update';
 import { workspaceContextCommands } from './workspaces';
-import { PackagePublishHost } from './package-publish';
+import { packageArguments, packagePublishHost } from './package-publish';
 
 /** The complete `akua` command tree, built from the generated API contract. */
 export function akuaCommand(api: ApiContract) {
 	type Extension =
 		| (typeof authCommands)[number]
-		| ReturnType<typeof workspaceContextCommands>['commands'][number];
+		| ReturnType<typeof workspaceContextCommands>['commands'][number]
+		| ReturnType<typeof clusterCredentialCommands>['commands'][number];
 	return akua.pipe(
 		Command.withSubcommands([
 			...(api.resources.some((resource) => resource.name === 'auth') ? [] : [authCommand]),
@@ -36,7 +39,8 @@ export function akuaCommand(api: ApiContract) {
 			),
 			...resourceCommands<Extension>(api, {
 				auth: { commands: authCommands },
-				workspaces: workspaceContextCommands(api)
+				workspaces: workspaceContextCommands(api),
+				clusters: clusterCredentialCommands(api)
 			})
 		])
 	);
@@ -62,12 +66,17 @@ export const runAkua = Effect.fn('runAkua')(function* (
 	}
 	const mode = detected.success;
 	const packageArgs = withoutOutputFlags(argv);
+	const commandIndex = afterWorkspaceFlags(packageArgs);
+	const command = packageArgs[commandIndex];
 	return yield* withUpdateNotice(
-		packageArgs[0] === 'pkg'
-			? runPackageCommand(packageArgs, mode)
+		command === 'pkg'
+			? runPackageCommand(
+					[...packageArgs.slice(0, commandIndex), ...packageArgs.slice(commandIndex + 1)],
+					mode
+				)
 			: runCommand(argv, version, api, mode),
-		{ mode, version, command: packageArgs[0] }
-	);
+		{ mode, version, command }
+	).pipe(withCliSurface(mode));
 });
 
 /** One parsed `akua` command, other than `akua pkg`. */
@@ -76,27 +85,33 @@ const runCommand = Effect.fnUntraced(function* (
 	version: string,
 	api: ApiContract,
 	mode: OutputMode
-): Effect.fn.Return<number, never, CliServices> {
+): Effect.fn.Return<number, never, CliServices | Scope.Scope> {
 	const console = yield* Console;
 	const exitCode = yield* Ref.make(0);
 	const helpPath = yield* Ref.make(Option.none<ReadonlyArray<string>>());
 	const captured = capturingConsole();
+	const commandContext = yield* Layer.build(
+		Layer.mergeAll(
+			Layer.succeed(Invocation, {
+				mode,
+				version,
+				exitCode,
+				feedbackHint: commandWord(argv) !== 'feedback'
+			}),
+			ApiClient.layer,
+			CliConfig.layer({
+				builtIns: [recordingHelp(helpPath), GlobalFlag.Version, GlobalFlag.Completions]
+			}),
+			CliOutput.layer(CliOutput.defaultFormatter({ colors: false })),
+			BunServices.layer
+		)
+	);
 	const outcome = yield* Command.runWith(akuaCommand(api), {
 		version,
 		renderErrors: false
 	})(argv).pipe(
 		Effect.provideService(EffectConsole.Console, captured.console),
-		Effect.provide(
-			Layer.mergeAll(
-				Layer.succeed(Invocation, { mode, version, exitCode }),
-				ApiClient.layer,
-				CliConfig.layer({
-					builtIns: [recordingHelp(helpPath), GlobalFlag.Version, GlobalFlag.Completions]
-				}),
-				CliOutput.layer(CliOutput.defaultFormatter({ colors: false })),
-				BunServices.layer
-			)
-		),
+		Effect.provideContext(commandContext),
 		Effect.result
 	);
 
@@ -122,7 +137,7 @@ const runCommand = Effect.fnUntraced(function* (
 		return 0;
 	}
 	return yield* runCli(Effect.fail(usageFailure(failure)), { mode });
-});
+}, Effect.scoped);
 
 /**
  * Help, version, and completion text from effect/cli. JSON mode wraps it so
@@ -173,19 +188,57 @@ function usageFailure(failure: CliError.CliError): UsageFailure {
 	});
 }
 
-/** `akua pkg` hands its arguments to the akuapkg executable unchanged. */
+/** `akua pkg` hands its arguments to the akuapkg executable, all but the hosted `--workspace`. */
 const runPackageCommand = Effect.fnUntraced(function* (argv: readonly string[], mode: OutputMode) {
 	const pkg = yield* PackageCli;
-	const args = argv.length === 1 ? ['--help'] : argv.slice(1);
-	return yield* pkg.execute(mode === 'agent' || mode === 'json' ? [...args, '--json'] : args).pipe(
-		Effect.provide(
-			PackagePublishHost.pipe(Layer.provide(ApiClient.layer), Layer.provide(BunCrypto.layer))
+	return yield* packageArguments(argv.length === 0 ? ['--help'] : argv).pipe(
+		Effect.flatMap(
+			Effect.fnUntraced(function* ({ args, workspace }) {
+				const publishContext = yield* Layer.build(
+					packagePublishHost(workspace).pipe(
+						Layer.provide(ApiClient.layer),
+						Layer.provide(BunCrypto.layer)
+					)
+				);
+				return yield* pkg
+					.execute(mode === 'agent' || mode === 'json' ? [...args, '--json'] : args)
+					.pipe(Effect.provideContext(publishContext));
+			}, Effect.scoped)
 		),
-		Effect.catchTag('PackageCliFailure', (cause) =>
-			runCli(Effect.fail(packageCommandError(cause)), { mode })
-		)
+		Effect.catchTags({
+			PackageCliFailure: (cause) => runCli(Effect.fail(packageCommandError(cause)), { mode }),
+			UsageFailure: (failure) => runCli(Effect.fail(failure), { mode })
+		})
 	);
 });
+
+/** Output flags have been removed; only hosted Workspace selectors may precede `pkg`. */
+function afterWorkspaceFlags(argv: readonly string[]): number {
+	let index = 0;
+	while (index < argv.length) {
+		const flag = argv[index] ?? '';
+		if (flag === '--workspace' || flag === '-w') {
+			const workspace = argv[index + 1];
+			if (workspace === undefined || workspace.startsWith('-')) break;
+			index += 2;
+		} else if (flag.startsWith('--workspace=') || flag.startsWith('-w=')) index++;
+		else break;
+	}
+	return index;
+}
+
+/** The command word of an invocation, such as `clusters` in `akua -w team clusters list`. */
+function commandWord(argv: readonly string[]): string | undefined {
+	for (let index = 0; index < argv.length; index += 1) {
+		const value = argv[index] ?? '';
+		if (['--output', '-o', '--workspace', '-w'].includes(value)) {
+			index += 1;
+			continue;
+		}
+		if (!value.startsWith('-')) return value;
+	}
+	return undefined;
+}
 
 /** The output flags the mode was read from, removed so `akua --json pkg ...` reaches the toolchain. */
 function withoutOutputFlags(argv: readonly string[]): string[] {

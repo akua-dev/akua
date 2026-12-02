@@ -2,7 +2,7 @@ import { Effect, FileSystem, Layer, Path } from 'effect';
 
 import { ScriptFiles, ScriptHostFailure, ScriptHttp } from './services';
 
-export const ScriptHttpLive = Layer.succeed(ScriptHttp, {
+const scriptHttpLayer = Layer.succeed(ScriptHttp, {
 	getJson: (url) =>
 		Effect.tryPromise({
 			try: () => fetch(url),
@@ -25,7 +25,7 @@ export const ScriptHttpLive = Layer.succeed(ScriptHttp, {
 		)
 });
 
-export const ScriptFilesLive = Layer.effect(
+const scriptFilesLayer = Layer.effect(
 	ScriptFiles,
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
@@ -44,4 +44,4 @@ export const ScriptFilesLive = Layer.effect(
 	})
 );
 
-export const ScriptLive = Layer.merge(ScriptHttpLive, ScriptFilesLive);
+export const ScriptLayer = Layer.merge(scriptHttpLayer, scriptFilesLayer);

@@ -17,7 +17,7 @@ import {
 	PublicInputFailure,
 	PublicOutput
 } from '../src/runtime/services';
-import { SecureConfigLive } from '../src/runtime/services-live';
+import { KubeconfigLayer, SecureConfigLayer } from '../src/runtime/services-live';
 
 /** One request the CLI sent to the fake API. */
 export interface RecordedRequest {
@@ -57,6 +57,8 @@ export interface RunOptions {
 	readonly version?: string;
 	/** This installation of akua; by default it cannot be located, so nothing checks for updates. */
 	readonly installation?: Layer.Layer<Installation>;
+	/** `akua pkg`; by default every package command exits 0 without running. */
+	readonly packageCli?: Layer.Layer<PackageCli>;
 }
 
 export interface RunResult {
@@ -87,7 +89,7 @@ const concat = (left: Uint8Array, right: Uint8Array): Uint8Array<ArrayBuffer> =>
 
 /**
  * Runs the real `akua` program in-process against a fake public API. The
- * config file is real (`SecureConfigLive` over a temporary HOME the caller
+ * config file is real (`SecureConfigLayer` over a temporary HOME the caller
  * owns); HTTP, stdin, and the terminal are test doubles.
  */
 export const runAkua = Effect.fnUntraced(function* (
@@ -200,7 +202,7 @@ export const runAkua = Effect.fnUntraced(function* (
 		}),
 		Layer.succeed(Browser, { launch: () => Effect.die('browser is not under test') }),
 		Layer.succeed(Process, { awaitSignal: Effect.never }),
-		Layer.succeed(PackageCli, { execute: () => Effect.succeed(0) }),
+		options.packageCli ?? Layer.succeed(PackageCli, { execute: () => Effect.succeed(0) }),
 		options.installation ??
 			Layer.succeed(Installation, {
 				executable: Effect.fail(
@@ -211,12 +213,17 @@ export const runAkua = Effect.fnUntraced(function* (
 				readUpdateCheck: () => Effect.die('installation is not under test'),
 				saveUpdateCheck: () => Effect.die('installation is not under test')
 			}),
-		SecureConfigLive.pipe(Layer.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer)))
+		SecureConfigLayer.pipe(Layer.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer))),
+		KubeconfigLayer.pipe(Layer.provide(BunServices.layer))
 	);
 
+	const invocation = yield* Layer.build(services);
 	const exitCode = yield* runProgram(argv, options.version ?? VERSION, options.contract).pipe(
-		Effect.provide(services),
-		Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ ...options.env })))
+		Effect.provideContext(invocation),
+		Effect.provideService(
+			ConfigProvider.ConfigProvider,
+			ConfigProvider.fromEnvRecord({ ...options.env })
+		)
 	);
 	return {
 		exitCode,
@@ -226,19 +233,19 @@ export const runAkua = Effect.fnUntraced(function* (
 		files: yield* Ref.get(files),
 		requests: yield* Ref.get(requests)
 	} satisfies RunResult;
-});
+}, Effect.scoped);
 
 /** A fresh HOME for one test, removed when the test's scope closes. */
 export const temporaryHome = Effect.gen(function* () {
 	const fs = yield* FileSystem.FileSystem;
 	return yield* fs.makeTempDirectoryScoped({ prefix: 'akua-cli-test-' });
-}).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer)));
+});
 
 export const readConfigFile = (home: string) =>
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
 		return JSON.parse(yield* fs.readFileString(`${home}/.config/akua/config.json`));
-	}).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer)));
+	});
 
 export const writeConfigFile = (home: string, config: unknown) =>
 	Effect.gen(function* () {
@@ -247,4 +254,4 @@ export const writeConfigFile = (home: string, config: unknown) =>
 		yield* fs.writeFileString(`${home}/.config/akua/config.json`, JSON.stringify(config), {
 			mode: 0o600
 		});
-	}).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer)));
+	});

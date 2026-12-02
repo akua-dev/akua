@@ -11,5 +11,5 @@ import { Schema } from 'effect';
 const BunBinaryPath = Schema.String;
 
 export function resolveBunBinary(): string {
-	return Schema.decodeUnknownSync(BunBinaryPath)(process.env.npm_execpath ?? 'bun');
+	return Schema.decodeSync(BunBinaryPath)(process.env.npm_execpath ?? 'bun');
 }

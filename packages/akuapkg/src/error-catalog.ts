@@ -19,7 +19,7 @@ export const ERROR_CATALOG: ReadonlyArray<ErrorCatalogEntry> = [
     code: "E_MANIFEST_MISSING",
     section: "Manifest and lockfile",
     summary:
-      "The workspace has no `akua.toml`. Run the command from the Package directory, pass `--workspace`, or create one with `akua pkg init`."
+      "The Package directory has no `akua.toml`. Run the command from the Package directory, pass `--dir`, or create one with `akua pkg init`."
   },
   {
     code: "E_MANIFEST_PARSE",
@@ -272,6 +272,22 @@ export const ERROR_CATALOG: ReadonlyArray<ErrorCatalogEntry> = [
     code: "E_FMT_KCL",
     section: "Commands",
     summary: "`akua pkg fmt` could not parse the file it was asked to format."
+  },
+  {
+    code: "E_CHECK_SENSITIVE_INPUT",
+    section: "Commands",
+    summary:
+      "A `check:` block reads the value of a sensitive input (`@ui(sensitive=True)` or `@ui(widget=\"password\")`). An install host keeps a sensitive value out of the render and passes a placeholder instead, so a check on the value tests the placeholder: a length check passes by chance and a pattern check always fails. `akua pkg check` reports it, `akua pkg publish` refuses it.",
+    fix: [
+      "Test a sensitive input only for presence and validate its value in the application:",
+      "",
+      "```kcl",
+      "check:",
+      "    api_key != \"\", \"api_key is required\"",
+      "```",
+      "",
+      "Presence tests hold, because an empty value stays empty, an unset one stays unset and a set one stays non-empty: `x == \"\"`, `x != \"\"`, `x != None`, `x is not None`, `not x`, `x` as a condition, and `all v in [x, y] { v != \"\" }` (or `any`)."
+    ].join("\n")
   },
   {
     code: "E_INSPECT_FAIL",

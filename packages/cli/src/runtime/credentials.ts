@@ -46,7 +46,7 @@ export type CredentialSource = 'env' | 'config' | 'none';
 
 export interface Credential {
 	readonly source: CredentialSource;
-	readonly token: Option.Option<Redacted.Redacted<string>>;
+	readonly token: Option.Option<Redacted.Redacted>;
 	readonly configPath: Option.Option<string>;
 }
 

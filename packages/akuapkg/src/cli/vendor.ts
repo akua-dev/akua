@@ -26,9 +26,9 @@ import { loadLock, loadManifest, manifestFailure, saveLock } from "./workspace"
  * it, `check` compares it with the manifest and lock, `list` inventories it.
  */
 
-const workspaceFlag = Flag.String("workspace").pipe(
+const dirFlag = Flag.String("dir").pipe(
   Flag.withDefault("."),
-  Flag.withDescription("Workspace root containing akua.toml")
+  Flag.withDescription("Package directory containing akua.toml")
 )
 
 const vendorRoot = (workspace: string) => joinPath(workspace, VENDOR_DIR)
@@ -315,7 +315,7 @@ const vendorAdd = (fetchers: FetchServices, cli: string) =>
     {
       ...universal,
       name: Argument.String("name").pipe(Argument.withDescription("Local alias declared in `[dependencies]`")),
-      workspace: workspaceFlag,
+      dir: dirFlag,
       auth: Flag.String("auth").pipe(
         Flag.atLeast(0),
         Flag.withDescription("Credential for a private git remote: `<url-prefix>=<user>:<password>` (repeatable)")
@@ -334,7 +334,7 @@ const vendorAdd = (fetchers: FetchServices, cli: string) =>
         const auth = yield* resolveAuth(flags.auth, flags.authFile).pipe(
           Effect.mapError((error) => fail("E_AUTH_PARSE", error.message, ExitCode.userError, undefined, undefined, error))
         )
-        const manifest = yield* loadWorkspaceManifest(flags.workspace)
+        const manifest = yield* loadWorkspaceManifest(flags.dir)
         const dependency = manifest.dependencies?.[flags.name]
         if (dependency === undefined) {
           return yield* fail(
@@ -346,14 +346,14 @@ const vendorAdd = (fetchers: FetchServices, cli: string) =>
           )
         }
         // Pins are best effort here; a broken lockfile fails the write below.
-        const pins = yield* loadLock(flags.workspace).pipe(Effect.orElseSucceed(() => Option.none<Lock>()))
-        const cosignPublicKey = yield* configuredCosignKey(flags.workspace, manifest).pipe(
+        const pins = yield* loadLock(flags.dir).pipe(Effect.orElseSucceed(() => Option.none<Lock>()))
+        const cosignPublicKey = yield* configuredCosignKey(flags.dir, manifest).pipe(
           Effect.mapError((error) => fail(error.code, error.message, ExitCode.userError, undefined, undefined, error))
         )
-        const source = yield* resolveSource(flags.workspace, flags.name, dependency, pins, auth, cosignPublicKey).pipe(
+        const source = yield* resolveSource(flags.dir, flags.name, dependency, pins, auth, cosignPublicKey).pipe(
           Effect.provide(fetchers)
         )
-        const target = joinPath(vendorRoot(flags.workspace), flags.name)
+        const target = joinPath(vendorRoot(flags.dir), flags.name)
         const { digest, size } = yield* hashDirectory(source.root).pipe(Effect.mapError(ioFailure(source.root)))
         const existed = yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false))
         const matches = existed &&
@@ -369,7 +369,7 @@ const vendorAdd = (fetchers: FetchServices, cli: string) =>
           // Pin the vendored tree: a git commit keeps its own digest, with the tree's beside it.
           const locked = lockRecordFor(dependency)
           const lockDigest = Option.getOrElse(source.lockDigest, () => digest)
-          const lock = yield* loadLock(flags.workspace)
+          const lock = yield* loadLock(flags.dir)
           const merged = mergeIntoLock(Option.getOrElse(lock, () => emptyLock), [{
             name: flags.name,
             version: locked.version,
@@ -384,7 +384,7 @@ const vendorAdd = (fetchers: FetchServices, cli: string) =>
                   ?.crds_digest
               ))
           }])
-          yield* saveLock(flags.workspace, {
+          yield* saveLock(flags.dir, {
             ...merged,
             package: (merged.package ?? []).map((entry) =>
               lockDigest !== digest && entry.name === flags.name && entry.version === locked.version
@@ -464,13 +464,13 @@ const checkText = (output: {
 const vendorCheck = (fetchers: FetchServices) =>
   Command.make(
     "check",
-    { ...universal, workspace: workspaceFlag },
+    { ...universal, dir: dirFlag },
     verb(
       "akuapkg.vendor.check",
       "reads",
       Effect.fnUntraced(function*(flags, mode) {
-        const expected = yield* expectedTrees(flags.workspace).pipe(Effect.provide(fetchers))
-        const onDisk = yield* scanVendorTree(flags.workspace, expected.names)
+        const expected = yield* expectedTrees(flags.dir).pipe(Effect.provide(fetchers))
+        const onDisk = yield* scanVendorTree(flags.dir, expected.names)
         const byName = new Map(onDisk.map((tree) => [tree.name, tree]))
         const entries: Array<CheckEntry> = []
         const missing: Array<string> = []
@@ -483,7 +483,7 @@ const vendorCheck = (fetchers: FetchServices) =>
           } else if (actual.digest !== tree.digest) drift = true
           entries.push({
             name: tree.name,
-            path: joinPath(vendorRoot(flags.workspace), tree.name),
+            path: joinPath(vendorRoot(flags.dir), tree.name),
             source_kind: tree.source_kind,
             source_ref: tree.source_ref,
             expected_digest: tree.digest,
@@ -522,13 +522,13 @@ const vendorCheck = (fetchers: FetchServices) =>
 const vendorList = (fetchers: FetchServices) =>
   Command.make(
     "list",
-    { ...universal, workspace: workspaceFlag },
+    { ...universal, dir: dirFlag },
     verb(
       "akuapkg.vendor.list",
       "reads",
       Effect.fnUntraced(function*(flags, mode) {
-        const expected = yield* expectedTrees(flags.workspace).pipe(Effect.provide(fetchers))
-        const entries = yield* scanVendorTree(flags.workspace, expected.names)
+        const expected = yield* expectedTrees(flags.dir).pipe(Effect.provide(fetchers))
+        const entries = yield* scanVendorTree(flags.dir, expected.names)
         yield* emit(mode, { entries }, () =>
           entries.length === 0
             ? "no vendored trees"

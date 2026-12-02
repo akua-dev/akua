@@ -78,20 +78,20 @@ export const tree = () =>
     "tree",
     {
       ...universal,
-      workspace: Flag.String("workspace").pipe(Flag.withDefault("."), Flag.withDescription("Workspace root"))
+      dir: Flag.String("dir").pipe(Flag.withDefault("."), Flag.withDescription("Package directory containing akua.toml"))
     },
     verb(
       "akuapkg.tree",
       "reads",
       Effect.fnUntraced(function*(flags, mode) {
-        const path = manifestPath(flags.workspace)
+        const path = manifestPath(flags.dir)
         const source = yield* readOptional(path)
         // Read directly, as before: a missing manifest is an I/O failure here.
         if (Option.isNone(source)) return yield* fail("E_IO", NOT_FOUND, ExitCode.systemError, path)
         const manifest = yield* parseManifest(source.value, path).pipe(
           Effect.mapError((error) => fail("E_MANIFEST_PARSE", error.message, ExitCode.userError))
         )
-        const lockFile = lockPath(flags.workspace)
+        const lockFile = lockPath(flags.dir)
         const lockSource = yield* readOptional(lockFile)
         const lock = Option.isNone(lockSource)
           ? Option.none<Lock>()
@@ -109,4 +109,4 @@ export const tree = () =>
         yield* emit(mode, { package: pkg, dependencies: rows }, () => text(pkg, rows))
       })
     )
-  ).pipe(Command.withDescription("Print the workspace's declared deps and lockfile entries"))
+  ).pipe(Command.withDescription("Print the declared deps and lockfile entries of the Package in --dir"))

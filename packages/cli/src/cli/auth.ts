@@ -178,7 +178,7 @@ export const status: Effect.Effect<
 	};
 });
 
-const verifiedAccount = Effect.fnUntraced(function* (token: Redacted.Redacted<string>) {
+const verifiedAccount = Effect.fnUntraced(function* (token: Redacted.Redacted) {
 	const unavailable = (cause?: unknown) =>
 		Object.defineProperty(
 			new AkuaCliError({

@@ -13,6 +13,7 @@ import { emit, universal } from "./universal"
 import { cosignPassphrase, dockerReference, provenanceStatement } from "./signing"
 import { loadManifest, lockPath, manifestFailure, vendorTrees } from "./workspace"
 import { parseLock } from "../lockfile"
+import { sensitiveChecks } from "../sensitive-checks"
 
 /** A host's output fields as text labels: `version_id` reads `version id`. */
 const labelled = (fields: Readonly<Record<string, string>>) =>
@@ -48,22 +49,34 @@ export const publish = (context: VerbContext) =>
         Flag.withDefault(false),
         Flag.withDescription("Skip the SLSA attestation (it always pairs with signing)")
       ),
-      workspace: Flag.String("workspace").pipe(Flag.withDefault("."), Flag.withDescription("Workspace root containing akua.toml"))
+      dir: Flag.String("dir").pipe(Flag.withDefault("."), Flag.withDescription("Package directory containing akua.toml"))
     },
     verb(
       "akuapkg.publish",
       "plans",
       Effect.fnUntraced(function*(flags, mode) {
         const fs = yield* FileSystem.FileSystem
-        const manifest = yield* loadManifest(flags.workspace).pipe(
+        const manifest = yield* loadManifest(flags.dir).pipe(
           Effect.catchTags({
             ManifestMissing: (missing) => Effect.fail(manifestFailure(missing)),
             ManifestInvalid: (invalid) => Effect.fail(manifestFailure(invalid))
           })
         )
+        // Refuse before anything is pushed: an install host renders sensitive inputs as placeholders.
+        const packagePath = joinPath(flags.dir, "package.k")
+        const source = yield* readOptional(packagePath)
+        const [first, ...more] = Option.isSome(source) ? sensitiveChecks(source.value) : []
+        if (first !== undefined) {
+          return yield* fail(
+            "E_CHECK_SENSITIVE_INPUT",
+            `${packagePath}:${first.line}: ${first.message}${more.length === 0 ? "" : ` (and ${more.length} more)`}`,
+            ExitCode.userError,
+            packagePath
+          )
+        }
         const tag = Option.getOrElse(flags.tag, () => manifest.package.version)
-        const vendored = yield* vendorTrees(flags.workspace, context.fetchers)
-        const tarball = yield* packWorkspace(flags.workspace, vendored).pipe(
+        const vendored = yield* vendorTrees(flags.dir, context.fetchers)
+        const tarball = yield* packWorkspace(flags.dir, vendored).pipe(
           Effect.mapError((error) => fail("E_IO", osMessage(error), ExitCode.userError))
         )
         const publishFailed = (message: string) => fail("E_PUBLISH_FAILED", message, ExitCode.userError)
@@ -138,13 +151,13 @@ export const publish = (context: VerbContext) =>
         const key = keyPath === undefined
           ? Option.none<string>()
           : Option.some(
-            yield* fs.readFileString(joinPath(flags.workspace, keyPath)).pipe(
+            yield* fs.readFileString(joinPath(flags.dir, keyPath)).pipe(
               Effect.mapError((error) =>
                 fail(
                   "E_PUBLISH_FAILED",
                   error.message,
                   ExitCode.userError,
-                  joinPath(flags.workspace, keyPath),
+                  joinPath(flags.dir, keyPath),
                   "akua.toml [signing].cosign_private_key must resolve to a PEM-encoded PKCS#8 P-256 private key file."
                 )
               )
@@ -175,12 +188,12 @@ export const publish = (context: VerbContext) =>
               }).pipe(Effect.mapError((error) => publishFailed(error.message)))
             )
             if (!flags.noAttest) {
-              const lockText = yield* readOptional(lockPath(flags.workspace))
+              const lockText = yield* readOptional(lockPath(flags.dir))
               const lock = Option.isSome(lockText)
                 ? Option.some(
-                  yield* parseLock(lockText.value, lockPath(flags.workspace)).pipe(
+                  yield* parseLock(lockText.value, lockPath(flags.dir)).pipe(
                     Effect.mapError((error) =>
-                      fail("E_LOCK_PARSE", `failed to parse ${lockPath(flags.workspace)}: ${error.message}`, ExitCode.userError)
+                      fail("E_LOCK_PARSE", `failed to parse ${lockPath(flags.dir)}: ${error.message}`, ExitCode.userError)
                     )
                   )
                 )
@@ -232,5 +245,5 @@ export const publish = (context: VerbContext) =>
       })
     )
   ).pipe(Command.withDescription(
-    "Pack, push, sign and attest the workspace's Package. With akua, omit --ref to publish privately to your Workspace. Private images guide: https://docs.akua.dev/private-images"
+    "Pack, push, sign and attest the Package in --dir. With akua, omit --ref to publish privately to the Workspace that --workspace (-w), AKUA_WORKSPACE or akua workspaces use selects. Private images guide: https://docs.akua.dev/private-images"
   ))

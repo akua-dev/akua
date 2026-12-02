@@ -1,6 +1,9 @@
 import { Context, Effect, Schema } from 'effect';
 
-export class ReleaseFailure extends Schema.TaggedError<ReleaseFailure>()('ReleaseFailure', {
+export class ReleaseFailure extends Schema.TaggedError<
+	ReleaseFailure,
+	{ readonly brand: unique symbol }
+>()('ReleaseFailure', {
 	message: Schema.String,
 	cause: Schema.optionalKey(Schema.Defect())
 }) {}
@@ -374,7 +377,7 @@ export const admitNativeSmokeArchive = Effect.fn('admitNativeSmokeArchive')(func
 			`Release smoke target ${input.targetId} does not match native host ${input.hostTargetId}`
 		);
 	}
-	const expected = yield* Schema.decodeUnknownEffect(ArchiveSha256)(input.archiveSha256).pipe(
+	const expected = yield* Schema.decodeEffect(ArchiveSha256)(input.archiveSha256).pipe(
 		Effect.mapError(
 			(cause) => new ReleaseFailure({ message: 'Invalid release smoke archive SHA-256', cause })
 		)

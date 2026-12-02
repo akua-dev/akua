@@ -26,6 +26,8 @@ import {
 	Console,
 	Http,
 	HttpFailure,
+	Kubeconfig,
+	KubeconfigFailure,
 	Process,
 	PackageCli,
 	PackageCliFailure,
@@ -43,12 +45,15 @@ const CONFIG_DIR_MODE = 0o700;
 const MAX_DEVICE_RESPONSE_SIZE = 16_384;
 
 /** The config file is not a JSON object. */
-class ConfigParseFailure extends Schema.TaggedError<ConfigParseFailure>()('ConfigParseFailure', {
+class ConfigParseFailure extends Schema.TaggedError<
+	ConfigParseFailure,
+	{ readonly brand: unique symbol }
+>()('ConfigParseFailure', {
 	message: Schema.String
 }) {}
 
 /** The device-login HTTP service over the shared CLI HTTP client. */
-const DeviceHttpLive = Layer.effect(
+const deviceHttpLayer = Layer.effect(
 	Http,
 	Effect.gen(function* () {
 		const client = yield* HttpClient.HttpClient;
@@ -80,7 +85,7 @@ const DeviceHttpLive = Layer.effect(
 );
 
 export function HttpLive(cliVersion: string): Layer.Layer<Http> {
-	return DeviceHttpLive.pipe(Layer.provide(AkuaHttpClientLive(cliVersion)));
+	return deviceHttpLayer.pipe(Layer.provide(AkuaHttpClientLive(cliVersion)));
 }
 
 /** The platform's URL opener. */
@@ -91,7 +96,7 @@ const browserCommand = (url: string): readonly [string, ...string[]] =>
 			? ['cmd', '/c', 'start', '', url]
 			: ['xdg-open', url];
 
-export const BrowserLive = Layer.effect(
+const browserLayer = Layer.effect(
 	Browser,
 	Effect.gen(function* () {
 		const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -111,7 +116,7 @@ export const BrowserLive = Layer.effect(
 	})
 );
 
-export const ProcessLive = Layer.succeed(Process, {
+const processLayer = Layer.succeed(Process, {
 	awaitSignal: Effect.callback((resume) => {
 		const cancel = () => resume(Effect.void);
 		process.once('SIGINT', cancel);
@@ -123,7 +128,7 @@ export const ProcessLive = Layer.succeed(Process, {
 	})
 });
 
-export const ConsoleLive = Layer.effect(
+const consoleLayer = Layer.effect(
 	Console,
 	Effect.gen(function* () {
 		const stdio = yield* Stdio.Stdio;
@@ -142,7 +147,7 @@ export const ConsoleLive = Layer.effect(
 
 const isNotFound = (error: PlatformError.PlatformError) => error.reason._tag === 'NotFound';
 
-export const SecureConfigLive = Layer.effect(
+export const SecureConfigLayer = Layer.effect(
 	SecureConfig,
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
@@ -255,7 +260,7 @@ export const SecureConfigLive = Layer.effect(
 	})
 );
 
-export const PublicInputLive = Layer.effect(
+const publicInputLayer = Layer.effect(
 	PublicInput,
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
@@ -274,7 +279,7 @@ export const PublicInputLive = Layer.effect(
 	})
 );
 
-export const PublicOutputLive = Layer.effect(
+const publicOutputLayer = Layer.effect(
 	PublicOutput,
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
@@ -300,20 +305,55 @@ export const PublicOutputLive = Layer.effect(
  * over the Wasmtime addon and precompiled engines the executable embeds.
  */
 export const EmbeddedPackageCli = (assets: HostAssets, version: string) =>
-	Layer.succeed(PackageCli, {
-		execute: (args) =>
-			runAkuapkgWith(args, { name: 'akua pkg', version, assets }).pipe(
-				Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer)),
-				Effect.mapError((cause) => new PackageCliFailure({ cause }))
-			)
-	});
+	Layer.effect(
+		PackageCli,
+		Effect.gen(function* () {
+			const platform = yield* Layer.build(Layer.mergeAll(BunServices.layer, BunCrypto.layer));
+			return PackageCli.of({
+				execute: (args) =>
+					runAkuapkgWith(args, { name: 'akua pkg', version, assets }).pipe(
+						Effect.provideContext(platform),
+						Effect.mapError((cause) => new PackageCliFailure({ cause }))
+					)
+			});
+		})
+	);
+
+export const KubeconfigLayer = Layer.effect(
+	Kubeconfig,
+	Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const path = yield* Path.Path;
+		return Kubeconfig.of({
+			update: Effect.fnUntraced(function* (file, change) {
+				const raw = yield* fs.readFileString(file).pipe(
+					// An absent kubeconfig is the normal first-write case.
+					Effect.catchIf(isNotFound, discardError(Effect.succeed(''))),
+					Effect.mapError((cause) => new KubeconfigFailure({ reason: 'read', cause }))
+				);
+				const parsed: unknown = yield* Effect.try({
+					try: () => (raw.trim() === '' ? {} : Bun.YAML.parse(raw)),
+					catch: (cause) => new KubeconfigFailure({ reason: 'parse', cause })
+				});
+				const document = parsed ?? {};
+				if (!Predicate.isObject(document) || Array.isArray(document))
+					return yield* new KubeconfigFailure({ reason: 'parse' });
+				const text = Bun.YAML.stringify(change({ ...document }), null, 2);
+				yield* fs.makeDirectory(path.dirname(file), { recursive: true }).pipe(
+					Effect.andThen(fs.writeFileString(file, text, { mode: 0o600 })),
+					Effect.mapError((cause) => new KubeconfigFailure({ reason: 'write', cause }))
+				);
+			})
+		});
+	})
+);
 
 /**
  * `akua pkg` from a source checkout, which has no embedded engines: the
  * `akuapkg` executable from PATH, with the terminal and exit code passed
  * through and presenting itself as `akua pkg`.
  */
-export const PackageCliLive = Layer.effect(
+export const PackageCliLayer = Layer.effect(
 	PackageCli,
 	Effect.gen(function* () {
 		const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -347,16 +387,17 @@ export type CliPlatform =
 
 export function CliLive(
 	cliVersion: string,
-	packageCli: Layer.Layer<PackageCli, never, CliPlatform> = PackageCliLive
+	packageCli: Layer.Layer<PackageCli, never, CliPlatform> = PackageCliLayer
 ): Layer.Layer<CliServices, never, CliPlatform> {
 	return Layer.mergeAll(
-		DeviceHttpLive,
-		BrowserLive,
-		ProcessLive,
-		ConsoleLive,
-		SecureConfigLive,
-		PublicInputLive,
-		PublicOutputLive,
+		deviceHttpLayer,
+		browserLayer,
+		processLayer,
+		consoleLayer,
+		SecureConfigLayer,
+		publicInputLayer,
+		publicOutputLayer,
+		KubeconfigLayer,
 		InstallationLive({
 			execPath: process.execPath,
 			platform: process.platform,

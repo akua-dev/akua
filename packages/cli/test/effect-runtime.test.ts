@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
-import { Clock, Effect, Layer, Stream } from 'effect';
+import { Clock, Effect, Function, Layer, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 
 import { DeviceRequestFailure, runCli, toCliError } from '../src/runtime/effect-runtime';
@@ -33,7 +33,7 @@ describe('Effect CLI runtime', () => {
 	it.effect('runs an Effect command through the central render boundary', () =>
 		Effect.gen(function* () {
 			const stdout: string[] = [];
-			const exitCode = yield* Effect.provide(
+			const exitCode = yield* Effect.provideService(
 				runCli(
 					Effect.succeed({
 						command: 'akua test',
@@ -42,13 +42,14 @@ describe('Effect CLI runtime', () => {
 					}),
 					{ mode: 'json' }
 				),
-				Layer.succeed(Console, {
+				Console,
+				{
 					stdoutIsTTY: false,
 					stdinIsTTY: false,
 					writeStderr: () => Effect.void,
 					writeStdoutBytes: () => Effect.void,
 					writeStdout: (value) => Effect.sync(() => stdout.push(value))
-				})
+				}
 			);
 
 			expect(exitCode).toBe(0);
@@ -63,7 +64,7 @@ describe('Effect CLI runtime', () => {
 	it.effect('renders streaming command results incrementally', () =>
 		Effect.gen(function* () {
 			const stdout: string[] = [];
-			const exitCode = yield* Effect.provide(
+			const exitCode = yield* Effect.provideService(
 				runCli(
 					Effect.succeed({
 						command: 'akua installs get-logs',
@@ -71,13 +72,14 @@ describe('Effect CLI runtime', () => {
 					}),
 					{ mode: 'json' }
 				),
-				Layer.succeed(Console, {
+				Console,
+				{
 					stdoutIsTTY: false,
 					stdinIsTTY: false,
 					writeStderr: () => Effect.void,
 					writeStdoutBytes: () => Effect.void,
 					writeStdout: (value) => Effect.sync(() => stdout.push(value))
-				})
+				}
 			);
 
 			expect(exitCode).toBe(0);
@@ -110,10 +112,10 @@ describe('Effect CLI runtime', () => {
 					writeStdout: () => Effect.void
 				}),
 				Layer.succeed(SecureConfig, {
-					readToken: () => Effect.succeed(undefined),
+					readToken: () => Effect.sync(Function.constUndefined),
 					saveToken: () => Effect.succeed(false),
 					removeToken: () => Effect.succeed(false),
-					readWorkspace: () => Effect.succeed(undefined),
+					readWorkspace: () => Effect.sync(Function.constUndefined),
 					saveWorkspace: () => Effect.void,
 					removeWorkspace: () => Effect.succeed(false)
 				}),
@@ -128,7 +130,7 @@ describe('Effect CLI runtime', () => {
 				return yield* Clock.currentTimeMillis;
 			});
 
-			expect(yield* Effect.provide(program, services)).toBe(0);
+			expect(yield* program.pipe(Effect.provideContext(yield* Layer.build(services)))).toBe(0);
 		})
 	);
 });

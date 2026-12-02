@@ -1,15 +1,17 @@
 import { BunCrypto, BunServices } from '@effect/platform-bun';
-import { describe, expect, it } from '@effect/vitest';
+import { expect, layer } from '@effect/vitest';
 import { Effect, Layer } from 'effect';
 import { Command } from 'effect/cli';
 
 import type { ApiContract } from '../src/api/contract';
-import { resourceCommands } from '../src/cli/api-commands';
+import { operationContext } from '../src/cli/operation-context';
+import { operationInputCommand } from '../src/cli/api-commands';
 import { contract } from '../src/generated/contract.gen';
 
 import { runAkua as runProgram, type RunOptions, temporaryHome, writeConfigFile } from './fake-api';
+const hostTests = layer(Layer.mergeAll(BunServices.layer, BunCrypto.layer));
 
-describe('generated wait timeout help', () => {
+hostTests('generated wait timeout help', (it) => {
 	it.effect('retains seconds, default, and schema bounds without contacting the API', () =>
 		Effect.gen(function* () {
 			const result = yield* runProgram(['operations', 'wait', '--help']);
@@ -194,14 +196,56 @@ const signedIn = Effect.gen(function* () {
 });
 
 const accepted = () => ({ status: 202, body: { id: 'op_1', done: false } });
+hostTests((it) => {
+	it.effect(
+		'revoke join token waits through nonterminal responses and returns only terminal success',
+		() =>
+			Effect.gen(function* () {
+				const env = yield* signedIn;
+				const id = 'op_w1.cj1.ws_team.clu_00000000000000000.0123456789abcdef0123456789abcdef';
+				let waits = 0;
+				const result = yield* runProgram(
+					[
+						'clusters',
+						'revoke-join-token',
+						'clu_00000000000000000',
+						'abc123',
+						'--idempotency-key',
+						'revoke-1',
+						'--json'
+					],
+					{
+						env,
+						api: ({ method }) =>
+							method === 'DELETE'
+								? { status: 202, body: { id, state: 'RUNNING', done: false } }
+								: {
+										body:
+											++waits === 1
+												? { id, state: 'RUNNING', done: false }
+												: { id, state: 'SUCCEEDED', done: true }
+									}
+					}
+				);
+				expect(result.exitCode).toBe(0);
+				expect(result.requests[0]?.method).toBe('DELETE');
+				expect(result.requests[0]?.url.pathname).toBe(
+					'/v1/clusters/clu_00000000000000000/join_tokens/abc123'
+				);
+				const output = JSON.parse(result.stdout);
+				expect(output.data).toEqual({ id, state: 'SUCCEEDED', done: true });
+				expect(result.requests.slice(1).map((request) => request.url.pathname)).toEqual([
+					`/v1/operations/${id}:wait`,
+					`/v1/operations/${id}:wait`
+				]);
+				expect(output.next_steps).toBeUndefined();
+			}).pipe(Effect.scoped)
+	);
 
-it.effect(
-	'revoke join token waits through nonterminal responses and returns only terminal success',
-	() =>
+	it.effect('revoke join token exits nonzero with the terminal Operation failure reason', () =>
 		Effect.gen(function* () {
 			const env = yield* signedIn;
 			const id = 'op_w1.cj1.ws_team.clu_00000000000000000.0123456789abcdef0123456789abcdef';
-			let waits = 0;
 			const result = yield* runProgram(
 				[
 					'clusters',
@@ -209,7 +253,7 @@ it.effect(
 					'clu_00000000000000000',
 					'abc123',
 					'--idempotency-key',
-					'revoke-1',
+					'revoke-failed',
 					'--json'
 				],
 				{
@@ -218,135 +262,93 @@ it.effect(
 						method === 'DELETE'
 							? { status: 202, body: { id, state: 'RUNNING', done: false } }
 							: {
-									body:
-										++waits === 1
-											? { id, state: 'RUNNING', done: false }
-											: { id, state: 'SUCCEEDED', done: true }
+									body: {
+										id,
+										state: 'FAILED',
+										done: true,
+										error: {
+											reason: 'join-token-revocation-unconfirmed',
+											message: 'Connector refused removal; retry'
+										}
+									}
 								}
 				}
 			);
-			expect(result.exitCode).toBe(0);
-			expect(result.requests[0]?.method).toBe('DELETE');
-			expect(result.requests[0]?.url.pathname).toBe(
-				'/v1/clusters/clu_00000000000000000/join_tokens/abc123'
+			expect(result.exitCode).not.toBe(0);
+			expect(JSON.parse(result.stdout).error.message).toContain('Connector refused removal; retry');
+			expect(JSON.parse(result.stdout).error.response.error.reason).toBe(
+				'join-token-revocation-unconfirmed'
 			);
-			const output = JSON.parse(result.stdout);
-			expect(output.data).toEqual({ id, state: 'SUCCEEDED', done: true });
-			expect(result.requests.slice(1).map((request) => request.url.pathname)).toEqual([
-				`/v1/operations/${id}:wait`,
-				`/v1/operations/${id}:wait`
-			]);
-			expect(output.next_steps).toBeUndefined();
 		}).pipe(Effect.scoped)
-);
+	);
 
-it.effect('revoke join token exits nonzero with the terminal Operation failure reason', () =>
-	Effect.gen(function* () {
-		const env = yield* signedIn;
-		const id = 'op_w1.cj1.ws_team.clu_00000000000000000.0123456789abcdef0123456789abcdef';
-		const result = yield* runProgram(
-			[
-				'clusters',
-				'revoke-join-token',
-				'clu_00000000000000000',
-				'abc123',
-				'--idempotency-key',
-				'revoke-failed',
-				'--json'
-			],
-			{
-				env,
-				api: ({ method }) =>
-					method === 'DELETE'
-						? { status: 202, body: { id, state: 'RUNNING', done: false } }
-						: {
-								body: {
-									id,
-									state: 'FAILED',
-									done: true,
-									error: {
-										reason: 'join-token-revocation-unconfirmed',
-										message: 'Connector refused removal; retry'
-									}
-								}
-							}
-			}
-		);
-		expect(result.exitCode).not.toBe(0);
-		expect(JSON.parse(result.stdout).error.message).toContain('Connector refused removal; retry');
-		expect(JSON.parse(result.stdout).error.response.error.reason).toBe(
-			'join-token-revocation-unconfirmed'
-		);
-	}).pipe(Effect.scoped)
-);
+	it.effect(
+		'generates installs update and sends a masked PATCH with etag and stable retry key',
+		() =>
+			Effect.gen(function* () {
+				const env = yield* signedIn;
+				const body = { package_version: '2.0.0', update_mask: 'package_version' };
+				const args = [
+					'installs',
+					'update',
+					'inst_00000000000000000',
+					'--if-match',
+					'3',
+					'--idempotency-key',
+					'update-1',
+					'--input',
+					'-',
+					'--json'
+				];
+				const result = yield* runProgram(args, {
+					env,
+					inputs: { '-': JSON.stringify({ body }) },
+					api: accepted
+				});
+				expect(result.exitCode, result.stderr || result.stdout).toBe(0);
+				expect(result.requests).toHaveLength(1);
+				expect(result.requests[0]).toMatchObject({
+					method: 'PATCH',
+					body,
+					headers: { 'if-match': '3', 'idempotency-key': 'update-1', 'akua-context': 'ws_team' }
+				});
+				expect(result.requests[0]?.url.pathname).toBe('/v1/installs/inst_00000000000000000');
+				const invalid = yield* runProgram(args, {
+					env,
+					inputs: { '-': JSON.stringify({ body: { update_mask: 'inputs' } }) },
+					api: accepted
+				});
+				expect(invalid.exitCode).toBe(2);
+				expect(invalid.requests.some((request) => request.method === 'PATCH')).toBe(false);
+			}).pipe(Effect.scoped)
+	);
 
-it.effect('generates installs update and sends a masked PATCH with etag and stable retry key', () =>
-	Effect.gen(function* () {
-		const env = yield* signedIn;
-		const body = { package_version: '2.0.0', update_mask: 'package_version' };
-		const args = [
-			'installs',
-			'update',
-			'inst_00000000000000000',
-			'--if-match',
-			'3',
-			'--idempotency-key',
-			'update-1',
-			'--input',
-			'-',
-			'--json'
-		];
-		const result = yield* runProgram(args, {
-			env,
-			inputs: { '-': JSON.stringify({ body }) },
-			api: accepted
-		});
-		expect(result.exitCode, result.stderr || result.stdout).toBe(0);
-		expect(result.requests).toHaveLength(1);
-		expect(result.requests[0]).toMatchObject({
-			method: 'PATCH',
-			body,
-			headers: { 'if-match': '3', 'idempotency-key': 'update-1', 'akua-context': 'ws_team' }
-		});
-		expect(result.requests[0]?.url.pathname).toBe('/v1/installs/inst_00000000000000000');
-		const invalid = yield* runProgram(args, {
-			env,
-			inputs: { '-': JSON.stringify({ body: { update_mask: 'inputs' } }) },
-			api: accepted
-		});
-		expect(invalid.exitCode).toBe(2);
-		expect(invalid.requests.some((request) => request.method === 'PATCH')).toBe(false);
-	}).pipe(Effect.scoped)
-);
+	it.effect('sends Cluster cascade consent only with the generated --force flag', () =>
+		Effect.gen(function* () {
+			const env = yield* signedIn;
+			const args = ['clusters', 'delete', 'clu_1', '--if-match', '4', '--json'];
+			const ordinary = yield* runAkua(args, { env, api: accepted });
+			const forced = yield* runAkua([...args, '--force'], { env, api: accepted });
+			expect(ordinary.exitCode, ordinary.stderr).toBe(0);
+			expect(forced.exitCode, forced.stderr).toBe(0);
+			expect(ordinary.requests[0]?.url.searchParams.get('force')).not.toBe('true');
+			expect(forced.requests[0]?.url.searchParams.get('force')).toBe('true');
+			expect(forced.requests[0]?.method).toBe('DELETE');
+		}).pipe(Effect.scoped)
+	);
+});
 
-it.effect('sends Cluster cascade consent only with the generated --force flag', () =>
-	Effect.gen(function* () {
-		const env = yield* signedIn;
-		const args = ['clusters', 'delete', 'clu_1', '--if-match', '4', '--json'];
-		const ordinary = yield* runAkua(args, { env, api: accepted });
-		const forced = yield* runAkua([...args, '--force'], { env, api: accepted });
-		expect(ordinary.exitCode, ordinary.stderr).toBe(0);
-		expect(forced.exitCode, forced.stderr).toBe(0);
-		expect(ordinary.requests[0]?.url.searchParams.get('force')).not.toBe('true');
-		expect(forced.requests[0]?.url.searchParams.get('force')).toBe('true');
-		expect(forced.requests[0]?.method).toBe('DELETE');
-	}).pipe(Effect.scoped)
-);
-
-describe('secret values', () => {
+hostTests('secret values', (it) => {
 	const createGeneric = ['protocol', 'private-string', '--name', 'token'];
 
 	it.effect('keeps inline secrets redacted in parsed command diagnostics', () =>
 		Effect.gen(function* () {
-			const group = yield* Effect.fromNullishOr(
-				resourceCommands(protocolContract, {}).find((resource) => resource.name === 'protocol')
+			const operation = yield* Effect.fromNullishOr(
+				protocolContract.operations.find((item) => item.id === 'protocol.privateString')
 			);
-			const create = yield* Effect.fromNullishOr(
-				group.subcommands
-					.flatMap((commands) => commands.commands)
-					.find((command) => command.name === 'private-string')
-			);
-			const diagnosticCommand = create.pipe(
+			const diagnosticCommand = operationInputCommand(
+				operationContext(protocolContract, operation)
+			).pipe(
 				Command.withHandler((input) =>
 					Effect.sync(() => {
 						expect(JSON.stringify(input)).not.toContain('private-inline-value');
@@ -359,7 +361,7 @@ describe('secret values', () => {
 				'--value',
 				'private-inline-value'
 			]);
-		}).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer)))
+		})
 	);
 
 	it.effect('reads a secret from stdin with --<flag>-file - and does not warn', () =>
@@ -497,7 +499,7 @@ describe('secret values', () => {
 	);
 });
 
-describe('request assembly', () => {
+hostTests('request assembly', (it) => {
 	it.effect('encodes path segments and keeps literal custom verbs', () =>
 		Effect.gen(function* () {
 			const env = yield* signedIn;
@@ -579,7 +581,7 @@ describe('request assembly', () => {
 	);
 });
 
-describe('authentication', () => {
+hostTests('authentication', (it) => {
 	it.effect('anonymous operations send no credential and never read the config file', () =>
 		Effect.gen(function* () {
 			const home = yield* temporaryHome;
@@ -610,7 +612,7 @@ describe('authentication', () => {
 	);
 });
 
-describe('responses', () => {
+hostTests('responses', (it) => {
 	for (const status of [500, 502, 503, 504, 520, 522, 530]) {
 		it.effect(`reports HTTP ${status} as unavailable with a retry hint`, () =>
 			Effect.gen(function* () {
@@ -788,7 +790,7 @@ describe('responses', () => {
 	);
 });
 
-describe('inputs that must not reach the API or the terminal', () => {
+hostTests('inputs that must not reach the API or the terminal', (it) => {
 	it.effect('a create without its required flags fails locally and names them', () =>
 		Effect.gen(function* () {
 			const env = yield* signedIn;
@@ -809,7 +811,10 @@ describe('inputs that must not reach the API or the terminal', () => {
 		Effect.gen(function* () {
 			const env = yield* signedIn;
 
-			const result = yield* runAkua(['clusters', 'get', '..', '--json'], { env, api: accepted });
+			const result = yield* runAkua(['clusters', 'get', '..', '--json'], {
+				env,
+				api: accepted
+			});
 
 			expect(result.exitCode).toBe(2);
 			expect(result.requests.map(({ method, url }) => [method, url.pathname])).toEqual([
@@ -896,7 +901,7 @@ describe('inputs that must not reach the API or the terminal', () => {
 	);
 });
 
-describe('raw byte and NDJSON operations', () => {
+hostTests('raw byte and NDJSON operations', (it) => {
 	const encoder = new TextEncoder();
 	const fileBytes = new Uint8Array([0, 255, 10, 13, 128]);
 	const writeFile = ['protocol', 'upload', 'entry_1', '--path', '/work/a.bin', '--json'];

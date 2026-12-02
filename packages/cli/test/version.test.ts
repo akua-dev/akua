@@ -1,7 +1,7 @@
 import { BunServices } from '@effect/platform-bun';
-import { Effect, FileSystem, Schema, Stream } from 'effect';
+import { Cause, Effect, FileSystem, Schema, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-import { describe, expect, it } from '@effect/vitest';
+import { expect, layer } from '@effect/vitest';
 
 import { resolveBunBinary } from './bun-binary';
 
@@ -9,12 +9,10 @@ const readJson = Effect.fn('readVersionManifest')(function* <
 	S extends Schema.Codec<unknown, unknown>
 >(schema: S, path: string) {
 	const fs = yield* FileSystem.FileSystem;
-	return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(
-		yield* fs.readFileString(path)
-	);
+	return yield* Schema.decodeEffect(Schema.fromJsonString(schema))(yield* fs.readFileString(path));
 });
 
-describe('one version for akua-dev/akua', () => {
+layer(BunServices.layer)('one version for akua-dev/akua', (it) => {
 	it.effect('keeps development workspace identities independent of the release version', () =>
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
@@ -25,7 +23,12 @@ describe('one version for akua-dev/akua', () => {
 				Schema.Struct({
 					workspace: Schema.Struct({ package: Schema.Struct({ version: Schema.String }) })
 				})
-			)(yield* Effect.try(() => Bun.TOML.parse(cargoText)));
+			)(
+				yield* Effect.try({
+					try: () => Bun.TOML.parse(cargoText),
+					catch: (cause) => new Cause.UnknownError(cause)
+				})
+			);
 			const workspaceVersion = cargo.workspace.package.version;
 			expect(workspaceVersion).toBe('0.0.0-dev');
 			expect(workspaceVersion).toMatch(/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/);
@@ -59,7 +62,7 @@ describe('one version for akua-dev/akua', () => {
 			);
 			expect(Number(exitCode)).toBe(0);
 			expect(stderr).toBe('');
-			const reported = yield* Schema.decodeUnknownEffect(
+			const reported = yield* Schema.decodeEffect(
 				Schema.fromJsonString(
 					Schema.Struct({
 						status: Schema.Literal('ok'),
@@ -69,6 +72,6 @@ describe('one version for akua-dev/akua', () => {
 				)
 			)(stdout);
 			expect(reported.data.version).toBe(workspaceVersion);
-		}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
+		})
 	);
 });

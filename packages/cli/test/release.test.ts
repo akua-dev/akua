@@ -1,19 +1,4 @@
-import { describe, expect, it, test } from '@effect/vitest';
-// Temp-directory fixtures for the release pipeline go through ./fs-test
-// (Effect FileSystem + BunServices) so this suite stays off node:builtins.
-import {
-	chmodPath,
-	copyFilePath,
-	joinPath,
-	mkdirp,
-	mkdtempPath,
-	parsePath,
-	readFileString,
-	removePath,
-	statMode,
-	symlinkPath,
-	writeFileString
-} from './fs-test';
+import { expect, layer, test } from '@effect/vitest';
 import { BunCrypto, BunServices } from '@effect/platform-bun';
 import { Config, Console, Effect, FileSystem, Layer, Option, Path, Schema, Stream } from 'effect';
 import { Digest } from 'effect/crypto';
@@ -25,79 +10,53 @@ import packageJson from '../package.json';
 import { RELEASE_TARGETS, releaseCommand } from '../scripts/release';
 import { bytesToHex, ReleaseFailure, ReleaseHost } from '../scripts/runtime/release-services';
 import { makeReleaseHostLive } from '../scripts/runtime/release-host-live';
-import { cliTestLayer } from './cli-test-layer';
 
 const TEST_SOURCE_SHA = '0123456789abcdef0123456789abcdef01234567';
 
-function runRelease<A, E>(program: Effect.Effect<A, E, ReleaseHost>): Promise<A> {
-	return Effect.runPromise(
-		Effect.gen(function* () {
-			const zipper = yield* Config.option(Config.String('PLATFORM_CLI_TEST_ZIPPER'));
-			const zipperPath = Option.getOrUndefined(zipper);
-			return yield* Effect.gen(function* () {
-				const host = yield* ReleaseHost;
-				return yield* Effect.provideService(program, ReleaseHost, {
-					...host,
-					packageExistingExecutables: (input) =>
-						host.packageExistingExecutables({ ...input, zipperPath })
-				});
-			}).pipe(Effect.provide(makeReleaseHostLive(zipperPath)));
-		})
-	);
-}
-
-// Shared runner for the handful of independent-oracle/verification host
-// calls below that do have a real Effect equivalent (crypto digest,
-// subprocess spawn, file existence).
-function runNode<A, E>(
-	effect: Effect.Effect<A, E, BunServices.BunServices | Digest.Digest>
-): Promise<A> {
-	return Effect.runPromise(
-		Effect.provide(effect, Layer.mergeAll(BunServices.layer, BunCrypto.layer))
-	);
-}
-
-function sha256Oracle(bytes: Uint8Array): Promise<string> {
-	return runNode(
-		Effect.gen(function* () {
-			const crypto = yield* Digest.Digest;
-			const digest = yield* crypto.digest(Digest.sha256, bytes);
-			return bytesToHex(digest);
-		})
-	);
-}
-
-function extractTarSync(archivePath: string, extractDir: string): Promise<{ status: number }> {
-	return runNode(
-		Effect.scoped(
-			Effect.gen(function* () {
-				const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-				const handle = yield* spawner.spawn(
-					ChildProcess.make('tar', ['-xzf', archivePath, '-C', extractDir])
-				);
-				const exitCode = yield* handle.exitCode;
-				return { status: exitCode };
-			})
-		)
-	);
-}
-
-async function makeReleaseTempDir(): Promise<string> {
-	const releaseRoot = joinPath(process.cwd(), 'dist', 'release');
-	await mkdirp(releaseRoot);
-	return await mkdtempPath('.tmp-akua-release-', releaseRoot);
-}
-
-describe('release target contract', () => {
+const releaseTestLayer = Layer.unwrap(
+	Effect.gen(function* () {
+		const zipperPath = Option.getOrUndefined(
+			yield* Config.option(Config.String('PLATFORM_CLI_TEST_ZIPPER'))
+		);
+		return Layer.effect(
+			ReleaseHost,
+			ReleaseHost.use((host) =>
+				Effect.succeed(
+					ReleaseHost.of({
+						...host,
+						packageExistingExecutables: (input) =>
+							host.packageExistingExecutables({
+								...input,
+								zipperPath: input.zipperPath ?? zipperPath
+							})
+					})
+				)
+			)
+		).pipe(Layer.provide(makeReleaseHostLive(zipperPath)));
+	})
+);
+const releaseTempDirectory = Effect.gen(function* () {
+	const fs = yield* FileSystem.FileSystem;
+	const path = yield* Path.Path;
+	const directory = path.resolve('dist', 'release');
+	yield* fs.makeDirectory(directory, { recursive: true });
+	return yield* fs.makeTempDirectoryScoped({ directory, prefix: '.tmp-akua-release-' });
+});
+layer(Layer.mergeAll(releaseTestLayer, BunServices.layer, BunCrypto.layer), {
+	excludeTestServices: true
+})('release target contract', (it) => {
 	it.effect('renders the release matrix as JSON through the matrix subcommand', () =>
 		Effect.gen(function* () {
 			const stdout: string[] = [];
-			const testConsole = Object.assign(Object.create(console), {
-				log: (value: string) => stdout.push(value)
-			}) as Console.Console;
+
+			const testConsole = {
+				...globalThis.console,
+				log: (value: string) => {
+					stdout.push(value);
+				}
+			};
 
 			yield* Command.runWith(releaseCommand, { version: 'test' })(['matrix']).pipe(
-				Effect.provide(Layer.mergeAll(cliTestLayer, makeReleaseHostLive())),
 				Effect.provideService(Console.Console, testConsole)
 			);
 
@@ -133,7 +92,7 @@ describe('release target contract', () => {
 		})
 	);
 
-	test('defines the five tested Bun targets in stable order', async () => {
+	test('defines the five tested Bun targets in stable order', () => {
 		expect(release.RELEASE_TARGETS).toEqual([
 			{
 				id: 'darwin-arm64',
@@ -187,10 +146,8 @@ describe('release target contract', () => {
 		]);
 	});
 
-	test('derives the GitHub Actions matrix from the release target contract', async () => {
-		const releaseMatrix = release.releaseMatrix as () => {
-			include: Array<{ target: string; runner: string }>;
-		};
+	test('derives the GitHub Actions matrix from the release target contract', () => {
+		const releaseMatrix = release.releaseMatrix;
 
 		expect(releaseMatrix()).toEqual({
 			include: [
@@ -203,12 +160,9 @@ describe('release target contract', () => {
 		});
 	});
 
-	test('derives versioned archive and checksum names', async () => {
+	test('derives versioned archive and checksum names', () => {
 		const targets = release.RELEASE_TARGETS;
-		const artifactName = release.artifactName as (
-			version: string,
-			target: { id: string; archive: string }
-		) => string;
+		const artifactName = release.artifactName;
 
 		expect(targets.map((target) => artifactName('1.2.3', target))).toEqual([
 			'akua-v1.2.3-darwin-arm64.tar.gz',
@@ -219,23 +173,22 @@ describe('release target contract', () => {
 		]);
 	});
 
-	test('renders standard SHA-256 checksum lines', async () => {
-		const sha256 = release.sha256;
-		const checksumLine = release.checksumLine;
-		const bytes = new TextEncoder().encode('akua\n');
-		const digest = await sha256Oracle(bytes);
+	it.effect('renders standard SHA-256 checksum lines', () =>
+		Effect.gen(function* () {
+			const sha256 = release.sha256;
+			const checksumLine = release.checksumLine;
+			const bytes = new TextEncoder().encode('akua\n');
+			const digest = bytesToHex(yield* (yield* Digest.Digest).digest(Digest.sha256, bytes));
 
-		expect(await runRelease(sha256(bytes))).toBe(digest);
-		expect(checksumLine('akua-v1.2.3-linux-x64.tar.gz', digest)).toBe(
-			`${digest}  akua-v1.2.3-linux-x64.tar.gz\n`
-		);
-	});
+			expect(yield* sha256(bytes)).toBe(digest);
+			expect(checksumLine('akua-v1.2.3-linux-x64.tar.gz', digest)).toBe(
+				`${digest}  akua-v1.2.3-linux-x64.tar.gz\n`
+			);
+		})
+	);
 
-	test('rejects zero-filled compiled outputs before release packaging', async () => {
-		const assertCompiledExecutable = release.assertCompiledExecutable as (
-			target: { id: string; os: 'darwin' | 'linux' | 'windows' },
-			bytes: Uint8Array
-		) => Effect.Effect<void, Error>;
+	test('rejects zero-filled compiled outputs before release packaging', () => {
+		const assertCompiledExecutable = release.assertCompiledExecutable;
 
 		expect(() =>
 			Effect.runSync(assertCompiledExecutable({ id: 'linux-x64', os: 'linux' }, new Uint8Array(64)))
@@ -250,82 +203,68 @@ describe('release target contract', () => {
 		).not.toThrow();
 	});
 
-	test('plans uploads for only release assets missing from an identical existing subset', async () => {
-		expect(typeof release.planReleaseUploads).toBe('function');
-		if (typeof release.planReleaseUploads !== 'function') {
-			return;
-		}
-		const planReleaseUploads = release.planReleaseUploads as (
-			candidateDir: string,
-			existingDir: string,
-			version: string
-		) => Effect.Effect<string[], Error>;
-		const releaseAssetNames = release.releaseAssetNames as (
-			version: string
-		) => Effect.Effect<string[], Error>;
-		const root = await makeReleaseTempDir();
-
-		try {
-			const candidateDir = joinPath(root, 'candidate');
-			const existingDir = joinPath(root, 'existing');
-			const assetNames = Effect.runSync(releaseAssetNames('1.2.3'));
-			await mkdirp(candidateDir);
-			await mkdirp(existingDir);
-			for (const name of assetNames) {
-				await writeFileString(joinPath(candidateDir, name), `candidate ${name}\n`);
+	it.effect('plans uploads for only release assets missing from an identical existing subset', () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const fs = yield* FileSystem.FileSystem;
+			expect(typeof release.planReleaseUploads).toBe('function');
+			if (typeof release.planReleaseUploads !== 'function') {
+				return;
 			}
-			await copyFilePath(
-				joinPath(candidateDir, assetNames[0]),
-				joinPath(existingDir, assetNames[0])
+			const planReleaseUploads = release.planReleaseUploads;
+			const releaseAssetNames = release.releaseAssetNames;
+			const root = yield* releaseTempDirectory;
+			const candidateDir = path.join(root, 'candidate');
+			const existingDir = path.join(root, 'existing');
+			const assetNames = yield* releaseAssetNames('1.2.3');
+			yield* fs.makeDirectory(candidateDir, { recursive: true });
+			yield* fs.makeDirectory(existingDir, { recursive: true });
+			for (const name of assetNames) {
+				yield* fs.writeFileString(path.join(candidateDir, name), `candidate ${name}\n`);
+			}
+			yield* fs.copyFile(
+				path.join(candidateDir, assetNames[0]),
+				path.join(existingDir, assetNames[0])
 			);
-			await copyFilePath(
-				joinPath(candidateDir, assetNames[4]),
-				joinPath(existingDir, assetNames[4])
+			yield* fs.copyFile(
+				path.join(candidateDir, assetNames[4]),
+				path.join(existingDir, assetNames[4])
 			);
 
-			expect(await runRelease(planReleaseUploads(candidateDir, existingDir, '1.2.3'))).toEqual(
+			expect(yield* planReleaseUploads(candidateDir, existingDir, '1.2.3')).toEqual(
 				assetNames
 					.filter((_, index) => index !== 0 && index !== 4)
-					.map((name) => joinPath(candidateDir, name))
+					.map((name) => path.join(candidateDir, name))
 			);
-		} finally {
-			await removePath(root, { recursive: true, force: true });
-		}
-	});
+		})
+	);
 
-	test('rejects an existing release asset that differs from the candidate', async () => {
-		expect(typeof release.planReleaseUploads).toBe('function');
-		if (typeof release.planReleaseUploads !== 'function') {
-			return;
-		}
-		const planReleaseUploads = release.planReleaseUploads as (
-			candidateDir: string,
-			existingDir: string,
-			version: string
-		) => Effect.Effect<string[], Error>;
-		const releaseAssetNames = release.releaseAssetNames as (
-			version: string
-		) => Effect.Effect<string[], Error>;
-		const root = await makeReleaseTempDir();
-
-		try {
-			const candidateDir = joinPath(root, 'candidate');
-			const existingDir = joinPath(root, 'existing');
-			const assetNames = Effect.runSync(releaseAssetNames('1.2.3'));
-			await mkdirp(candidateDir);
-			await mkdirp(existingDir);
-			for (const name of assetNames) {
-				await writeFileString(joinPath(candidateDir, name), `candidate ${name}\n`);
+	it.effect('rejects an existing release asset that differs from the candidate', () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const fs = yield* FileSystem.FileSystem;
+			expect(typeof release.planReleaseUploads).toBe('function');
+			if (typeof release.planReleaseUploads !== 'function') {
+				return;
 			}
-			await writeFileString(joinPath(existingDir, assetNames[0]), 'different bytes\n');
+			const planReleaseUploads = release.planReleaseUploads;
+			const releaseAssetNames = release.releaseAssetNames;
+			const root = yield* releaseTempDirectory;
+			const candidateDir = path.join(root, 'candidate');
+			const existingDir = path.join(root, 'existing');
+			const assetNames = yield* releaseAssetNames('1.2.3');
+			yield* fs.makeDirectory(candidateDir, { recursive: true });
+			yield* fs.makeDirectory(existingDir, { recursive: true });
+			for (const name of assetNames) {
+				yield* fs.writeFileString(path.join(candidateDir, name), `candidate ${name}\n`);
+			}
+			yield* fs.writeFileString(path.join(existingDir, assetNames[0]), 'different bytes\n');
 
-			await expect(
-				runRelease(planReleaseUploads(candidateDir, existingDir, '1.2.3'))
-			).rejects.toThrow(`Existing release asset does not match candidate: ${assetNames[0]}`);
-		} finally {
-			await removePath(root, { recursive: true, force: true });
-		}
-	});
+			expect(
+				(yield* Effect.flip(planReleaseUploads(candidateDir, existingDir, '1.2.3'))).message
+			).toContain(`Existing release asset does not match candidate: ${assetNames[0]}`);
+		})
+	);
 
 	it.effect('verifies immutable legacy releases and validates supplied projection provenance', () =>
 		Effect.gen(function* () {
@@ -334,7 +273,7 @@ describe('release target contract', () => {
 			const zipperPath = Option.getOrUndefined(
 				yield* Config.option(Config.String('PLATFORM_CLI_TEST_ZIPPER'))
 			);
-			const host = yield* ReleaseHost.pipe(Effect.provide(makeReleaseHostLive(zipperPath)));
+			const host = yield* ReleaseHost;
 			const releaseRoot = path.resolve('dist', 'release');
 			yield* fs.makeDirectory(releaseRoot, { recursive: true });
 			const root = yield* fs.makeTempDirectoryScoped({
@@ -402,42 +341,32 @@ describe('release target contract', () => {
 			yield* fs.writeFileString(path.join(outputDir, 'akua-v1.2.3-linux-x64.tar.gz'), 'tampered');
 			const failure = yield* host.verifyReleaseDirectory(outputDir, '1.2.3').pipe(Effect.flip);
 			expect(failure.message).toMatch(/checksum/i);
-		}).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer)), Effect.scoped)
+		})
 	);
 
-	test('packages each akua executable alone with its provenance', async () => {
-		const targets = release.RELEASE_TARGETS;
-		const packageExistingExecutables = release.packageExistingExecutables as (input: {
-			version: string;
-			outputDir: string;
-			binaries: Record<string, string>;
-			packageVersion: string;
-			sourceSha: string;
-		}) => Effect.Effect<void, Error>;
-		const verifyReleaseDirectory = release.verifyReleaseDirectory as (
-			outputDir: string,
-			version: string
-		) => Effect.Effect<void, Error>;
-		const root = await makeReleaseTempDir();
+	it.effect('packages each akua executable alone with its provenance', () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const fs = yield* FileSystem.FileSystem;
+			const targets = release.RELEASE_TARGETS;
+			const packageExistingExecutables = release.packageExistingExecutables;
+			const verifyReleaseDirectory = release.verifyReleaseDirectory;
+			const root = yield* releaseTempDirectory;
+			const source = path.join(root, 'akua-fixture');
+			const outputDir = path.join(root, 'release');
+			yield* fs.writeFileString(source, '#!/bin/sh\necho akua fixture\n');
+			yield* fs.chmod(source, 0o755);
+			yield* packageExistingExecutables({
+				version: '1.2.3',
+				outputDir,
+				binaries: Object.fromEntries(targets.map((target) => [target.id, source])),
+				packageVersion: '0.9.6',
+				sourceSha: TEST_SOURCE_SHA
+			});
 
-		try {
-			const source = joinPath(root, 'akua-fixture');
-			const outputDir = joinPath(root, 'release');
-			await writeFileString(source, '#!/bin/sh\necho akua fixture\n');
-			await chmodPath(source, 0o755);
-			await runRelease(
-				packageExistingExecutables({
-					version: '1.2.3',
-					outputDir,
-					binaries: Object.fromEntries(targets.map((target) => [target.id, source])),
-					packageVersion: '0.9.6',
-					sourceSha: TEST_SOURCE_SHA
-				})
-			);
-
-			expect(await runRelease(verifyReleaseDirectory(outputDir, '1.2.3'))).toBeUndefined();
+			expect(yield* verifyReleaseDirectory(outputDir, '1.2.3')).toBeUndefined();
 			const manifest = JSON.parse(
-				await readFileString(joinPath(outputDir, 'akua-v1.2.3-manifest.json'))
+				yield* fs.readFileString(path.join(outputDir, 'akua-v1.2.3-manifest.json'))
 			);
 			expect(manifest).toMatchObject({
 				schema_version: 1,
@@ -458,7 +387,7 @@ describe('release target contract', () => {
 			);
 
 			const homebrew = JSON.parse(
-				await readFileString(joinPath(outputDir, 'akua-v1.2.3-homebrew.json'))
+				yield* fs.readFileString(path.join(outputDir, 'akua-v1.2.3-homebrew.json'))
 			);
 			expect(homebrew).toMatchObject({
 				schema_version: 1,
@@ -476,208 +405,170 @@ describe('release target contract', () => {
 				'https://github.com/akua-dev/akua/releases/download/v1.2.3/akua-v1.2.3-linux-x64.tar.gz'
 			);
 
-			const extractDir = joinPath(root, 'extract');
-			await mkdirp(extractDir);
-			const extract = await extractTarSync(
-				joinPath(outputDir, 'akua-v1.2.3-linux-x64.tar.gz'),
-				extractDir
+			const extractDir = path.join(root, 'extract');
+			yield* fs.makeDirectory(extractDir, { recursive: true });
+			const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+			const child = yield* spawner.spawn(
+				ChildProcess.make('tar', [
+					'-xzf',
+					path.join(outputDir, 'akua-v1.2.3-linux-x64.tar.gz'),
+					'-C',
+					extractDir
+				])
 			);
-			expect(extract.status).toBe(0);
-			expect((await statMode(joinPath(extractDir, 'akua'))) & 0o777).toBe(0o755);
-			expect(await readFileString(joinPath(extractDir, 'akua'))).toEqual(
-				await readFileString(source)
+			expect(yield* child.exitCode).toBe(0);
+			expect((yield* fs.stat(path.join(extractDir, 'akua'))).mode & 0o777).toBe(0o755);
+			expect(yield* fs.readFileString(path.join(extractDir, 'akua'))).toEqual(
+				yield* fs.readFileString(source)
 			);
-		} finally {
-			await removePath(root, { recursive: true, force: true });
-		}
-	});
+		})
+	);
 
-	test('packages byte-identical release assets across repeated builds', async () => {
-		const targets = release.RELEASE_TARGETS;
-		const releaseAssetNames = release.releaseAssetNames as (
-			version: string
-		) => Effect.Effect<string[], Error>;
-		const packageExistingExecutables = release.packageExistingExecutables as (input: {
-			version: string;
-			outputDir: string;
-			binaries: Record<string, string>;
-			packageVersion: string;
-			sourceSha: string;
-		}) => Effect.Effect<void, Error>;
-		const root = await makeReleaseTempDir();
-
-		try {
-			const source = joinPath(root, 'akua-fixture');
-			const firstOutputDir = joinPath(root, 'first');
-			const secondOutputDir = joinPath(root, 'second');
+	it.effect('packages byte-identical release assets across repeated builds', () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const fs = yield* FileSystem.FileSystem;
+			const targets = release.RELEASE_TARGETS;
+			const releaseAssetNames = release.releaseAssetNames;
+			const packageExistingExecutables = release.packageExistingExecutables;
+			const root = yield* releaseTempDirectory;
+			const source = path.join(root, 'akua-fixture');
+			const firstOutputDir = path.join(root, 'first');
+			const secondOutputDir = path.join(root, 'second');
 			const binaries = Object.fromEntries(targets.map((target) => [target.id, source]));
-			await writeFileString(source, '#!/bin/sh\necho akua fixture\n');
-			await chmodPath(source, 0o755);
+			yield* fs.writeFileString(source, '#!/bin/sh\necho akua fixture\n');
+			yield* fs.chmod(source, 0o755);
 
-			await runRelease(
-				packageExistingExecutables({
-					version: '1.2.3',
-					outputDir: firstOutputDir,
-					binaries,
-					packageVersion: '0.9.6',
-					sourceSha: TEST_SOURCE_SHA
-				})
-			);
-			await Effect.runPromise(Effect.sleep('2100 millis'));
-			await runRelease(
-				packageExistingExecutables({
-					version: '1.2.3',
-					outputDir: secondOutputDir,
-					binaries,
-					packageVersion: '0.9.6',
-					sourceSha: TEST_SOURCE_SHA
-				})
-			);
+			yield* packageExistingExecutables({
+				version: '1.2.3',
+				outputDir: firstOutputDir,
+				binaries,
+				packageVersion: '0.9.6',
+				sourceSha: TEST_SOURCE_SHA
+			});
+			yield* Effect.sleep('2100 millis');
+			yield* packageExistingExecutables({
+				version: '1.2.3',
+				outputDir: secondOutputDir,
+				binaries,
+				packageVersion: '0.9.6',
+				sourceSha: TEST_SOURCE_SHA
+			});
 
-			for (const name of Effect.runSync(releaseAssetNames('1.2.3'))) {
-				const [first, second] = await Promise.all([
-					readFileString(joinPath(firstOutputDir, name)),
-					readFileString(joinPath(secondOutputDir, name))
+			for (const name of yield* releaseAssetNames('1.2.3')) {
+				const [first, second] = yield* Effect.all([
+					fs.readFileString(path.join(firstOutputDir, name)),
+					fs.readFileString(path.join(secondOutputDir, name))
 				]);
-				if (second !== first) {
-					throw new Error(`Repeated release packaging changed ${name}`);
-				}
+				expect(second, `Repeated release packaging changed ${name}`).toBe(first);
 			}
-		} finally {
-			await removePath(root, { recursive: true, force: true });
-		}
-	});
+		})
+	);
 
-	test('verification rejects an archive changed after checksumming', async () => {
-		const targets = release.RELEASE_TARGETS;
-		const packageExistingExecutables = release.packageExistingExecutables as (input: {
-			version: string;
-			outputDir: string;
-			binaries: Record<string, string>;
-			packageVersion: string;
-			sourceSha: string;
-		}) => Effect.Effect<void, Error>;
-		const verifyReleaseDirectory = release.verifyReleaseDirectory as (
-			outputDir: string,
-			version: string
-		) => Effect.Effect<void, Error>;
-		const root = await makeReleaseTempDir();
+	it.effect('verification rejects an archive changed after checksumming', () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const fs = yield* FileSystem.FileSystem;
+			const targets = release.RELEASE_TARGETS;
+			const packageExistingExecutables = release.packageExistingExecutables;
+			const verifyReleaseDirectory = release.verifyReleaseDirectory;
+			const root = yield* releaseTempDirectory;
+			const source = path.join(root, 'akua-fixture');
+			const outputDir = path.join(root, 'release');
+			yield* fs.writeFileString(source, '#!/bin/sh\necho akua fixture\n');
+			yield* fs.chmod(source, 0o755);
+			yield* packageExistingExecutables({
+				version: '1.2.3',
+				outputDir,
+				binaries: Object.fromEntries(targets.map((target) => [target.id, source])),
+				packageVersion: '0.9.6',
+				sourceSha: TEST_SOURCE_SHA
+			});
+			yield* fs.writeFileString(path.join(outputDir, 'akua-v1.2.3-linux-x64.tar.gz'), 'tampered');
 
-		try {
-			const source = joinPath(root, 'akua-fixture');
-			const outputDir = joinPath(root, 'release');
-			await writeFileString(source, '#!/bin/sh\necho akua fixture\n');
-			await chmodPath(source, 0o755);
-			await runRelease(
-				packageExistingExecutables({
-					version: '1.2.3',
-					outputDir,
-					binaries: Object.fromEntries(targets.map((target) => [target.id, source])),
-					packageVersion: '0.9.6',
-					sourceSha: TEST_SOURCE_SHA
-				})
-			);
-			await writeFileString(joinPath(outputDir, 'akua-v1.2.3-linux-x64.tar.gz'), 'tampered');
-
-			await expect(runRelease(verifyReleaseDirectory(outputDir, '1.2.3'))).rejects.toThrow(
+			expect((yield* Effect.flip(verifyReleaseDirectory(outputDir, '1.2.3'))).message).toContain(
 				'checksum mismatch'
 			);
-		} finally {
-			await removePath(root, { recursive: true, force: true });
-		}
-	});
+		})
+	);
 
-	test('rejects release output directories that could erase the checkout or filesystem root', async () => {
-		const assertSafeOutputDirectory = release.assertSafeOutputDirectory as (
-			outputDir: string
-		) => Effect.Effect<void, Error>;
+	it.effect(
+		'rejects release output directories that could erase the checkout or filesystem root',
+		() =>
+			Effect.gen(function* () {
+				const path = yield* Path.Path;
+				const assertSafeOutputDirectory = release.assertSafeOutputDirectory;
 
-		await expect(runRelease(assertSafeOutputDirectory(process.cwd()))).rejects.toThrow(
-			'Unsafe release output directory'
-		);
-		await expect(
-			runRelease(assertSafeOutputDirectory(parsePath(process.cwd()).root))
-		).rejects.toThrow('Unsafe release output directory');
-		await expect(
-			runRelease(assertSafeOutputDirectory(joinPath(process.cwd(), 'src')))
-		).rejects.toThrow('Unsafe release output directory');
-		await expect(
-			runRelease(assertSafeOutputDirectory(joinPath(process.cwd(), 'docs')))
-		).rejects.toThrow('Unsafe release output directory');
-		await expect(
-			runRelease(assertSafeOutputDirectory(joinPath(process.cwd(), 'dist', 'js')))
-		).rejects.toThrow('Unsafe release output directory');
-		expect(
-			await runRelease(assertSafeOutputDirectory(joinPath(process.cwd(), 'dist', 'release')))
-		).toBeUndefined();
-	});
+				expect((yield* Effect.flip(assertSafeOutputDirectory(process.cwd()))).message).toContain(
+					'Unsafe release output directory'
+				);
+				expect(
+					(yield* Effect.flip(assertSafeOutputDirectory(path.parse(process.cwd()).root))).message
+				).toContain('Unsafe release output directory');
+				expect(
+					(yield* Effect.flip(assertSafeOutputDirectory(path.join(process.cwd(), 'src')))).message
+				).toContain('Unsafe release output directory');
+				expect(
+					(yield* Effect.flip(assertSafeOutputDirectory(path.join(process.cwd(), 'docs')))).message
+				).toContain('Unsafe release output directory');
+				expect(
+					(yield* Effect.flip(assertSafeOutputDirectory(path.join(process.cwd(), 'dist', 'js'))))
+						.message
+				).toContain('Unsafe release output directory');
+				expect(
+					yield* assertSafeOutputDirectory(path.join(process.cwd(), 'dist', 'release'))
+				).toBeUndefined();
+			})
+	);
 
-	test('rejects release output paths beneath a symlinked ancestor', async () => {
-		const assertSafeOutputDirectory = release.assertSafeOutputDirectory as (
-			outputDir: string
-		) => Effect.Effect<void, Error>;
-		const root = await makeReleaseTempDir();
-		const target = await mkdtempPath('.tmp-akua-release-target-');
-		const linkedDirectory = joinPath(root, 'linked-output');
+	it.effect('rejects release output paths beneath a symlinked ancestor', () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const fs = yield* FileSystem.FileSystem;
+			const assertSafeOutputDirectory = release.assertSafeOutputDirectory;
+			const root = yield* releaseTempDirectory;
+			const target = yield* fs.makeTempDirectoryScoped();
+			const linkedDirectory = path.join(root, 'linked-output');
+			yield* fs.symlink(target, linkedDirectory);
+			expect(
+				(yield* Effect.flip(assertSafeOutputDirectory(path.join(linkedDirectory, 'release'))))
+					.message
+			).toContain('symlink');
+		})
+	);
 
-		try {
-			await symlinkPath(target, linkedDirectory);
-			await expect(
-				runRelease(assertSafeOutputDirectory(joinPath(linkedDirectory, 'release')))
-			).rejects.toThrow('symlink');
-		} finally {
-			await removePath(root, { recursive: true, force: true });
-			await removePath(target, { recursive: true, force: true });
-		}
-	});
-
-	test('verification rejects a Homebrew manifest that does not match verified assets', async () => {
-		const targets = release.RELEASE_TARGETS;
-		const packageExistingExecutables = release.packageExistingExecutables as (input: {
-			version: string;
-			outputDir: string;
-			binaries: Record<string, string>;
-			packageVersion: string;
-			sourceSha: string;
-		}) => Effect.Effect<void, Error>;
-		const verifyReleaseDirectory = release.verifyReleaseDirectory as (
-			outputDir: string,
-			version: string
-		) => Effect.Effect<void, Error>;
-		const root = await makeReleaseTempDir();
-
-		try {
-			const source = joinPath(root, 'akua-fixture');
-			const outputDir = joinPath(root, 'release');
-			await writeFileString(source, '#!/bin/sh\necho akua fixture\n');
-			await chmodPath(source, 0o755);
-			await runRelease(
-				packageExistingExecutables({
-					version: '1.2.3',
-					outputDir,
-					binaries: Object.fromEntries(targets.map((target) => [target.id, source])),
-					packageVersion: '0.9.6',
-					sourceSha: TEST_SOURCE_SHA
-				})
-			);
-			const manifestPath = joinPath(outputDir, 'akua-v1.2.3-homebrew.json');
-			const homebrew = JSON.parse(await readFileString(manifestPath));
+	it.effect('verification rejects a Homebrew manifest that does not match verified assets', () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const fs = yield* FileSystem.FileSystem;
+			const targets = release.RELEASE_TARGETS;
+			const packageExistingExecutables = release.packageExistingExecutables;
+			const verifyReleaseDirectory = release.verifyReleaseDirectory;
+			const root = yield* releaseTempDirectory;
+			const source = path.join(root, 'akua-fixture');
+			const outputDir = path.join(root, 'release');
+			yield* fs.writeFileString(source, '#!/bin/sh\necho akua fixture\n');
+			yield* fs.chmod(source, 0o755);
+			yield* packageExistingExecutables({
+				version: '1.2.3',
+				outputDir,
+				binaries: Object.fromEntries(targets.map((target) => [target.id, source])),
+				packageVersion: '0.9.6',
+				sourceSha: TEST_SOURCE_SHA
+			});
+			const manifestPath = path.join(outputDir, 'akua-v1.2.3-homebrew.json');
+			const homebrew = JSON.parse(yield* fs.readFileString(manifestPath));
 			homebrew.platforms.linux_intel.sha256 = '0'.repeat(64);
-			await writeFileString(manifestPath, `${JSON.stringify(homebrew, null, 2)}\n`);
+			yield* fs.writeFileString(manifestPath, `${JSON.stringify(homebrew, null, 2)}\n`);
 
-			await expect(runRelease(verifyReleaseDirectory(outputDir, '1.2.3'))).rejects.toThrow(
+			expect((yield* Effect.flip(verifyReleaseDirectory(outputDir, '1.2.3'))).message).toContain(
 				'Homebrew manifest mismatch'
 			);
-		} finally {
-			await removePath(root, { recursive: true, force: true });
-		}
-	});
+		})
+	);
 
-	test('maps supported native hosts to release target IDs', async () => {
-		const releaseTargetIdForHost = release.releaseTargetIdForHost as (
-			platform: string,
-			arch: string
-		) => Effect.Effect<string, Error>;
+	test('maps supported native hosts to release target IDs', () => {
+		const releaseTargetIdForHost = release.releaseTargetIdForHost;
 
 		expect(Effect.runSync(releaseTargetIdForHost('darwin', 'arm64'))).toBe('darwin-arm64');
 		expect(Effect.runSync(releaseTargetIdForHost('darwin', 'x64'))).toBe('darwin-x64');
@@ -689,13 +580,8 @@ describe('release target contract', () => {
 		);
 	});
 
-	test('extracts Windows zip archives with native PowerShell', async () => {
-		const archiveExtractCommand = release.archiveExtractCommand as (
-			archive: 'tar.gz' | 'zip',
-			archivePath: string,
-			installRoot: string,
-			platform: NodeJS.Platform
-		) => string[];
+	test('extracts Windows zip archives with native PowerShell', () => {
+		const archiveExtractCommand = release.archiveExtractCommand;
 
 		expect(
 			archiveExtractCommand('zip', "D:\\a\\Robin's build\\akua.zip", 'C:\\install dir', 'win32')
@@ -718,7 +604,7 @@ describe('release target contract', () => {
 			const source = yield* path.fromFileUrl(new URL('..', import.meta.url));
 			const output = path.join(root, 'dist', 'release');
 			yield* fs.makeDirectory(output, { recursive: true });
-			const host = yield* release.hostTargetId();
+			const host = yield* release.hostTargetId;
 			const target = RELEASE_TARGETS.find((candidate) => candidate.id === host);
 			if (target === undefined) return yield* Effect.die('Missing native release target');
 			yield* fs.writeFileString(
@@ -755,22 +641,19 @@ describe('release target contract', () => {
 			);
 			expect(exitCode).not.toBe(0);
 			expect(stdout + stderr).toContain('Release smoke archive checksum mismatch');
-		}).pipe(
-			Effect.scoped,
-			Effect.provide(makeReleaseHostLive()),
-			Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer))
-		)
+		})
 	);
 
 	it.effect('rejects the wrong archive digest before extraction or execution', () =>
 		Effect.gen(function* () {
+			const path = yield* Path.Path;
 			const fs = yield* FileSystem.FileSystem;
 			const root = yield* fs.makeTempDirectoryScoped();
-			const targetId = yield* release.hostTargetId();
+			const targetId = yield* release.hostTargetId;
 			const target = RELEASE_TARGETS.find((candidate) => candidate.id === targetId);
 			expect(target).toBeDefined();
 			if (target === undefined) return yield* Effect.die('Missing native release target');
-			const archivePath = joinPath(root, release.artifactName('1.2.3', target));
+			const archivePath = path.join(root, release.artifactName('1.2.3', target));
 			yield* fs.writeFileString(archivePath, 'not an archive: must never be extracted');
 			const failure = yield* release
 				.smokeReleaseArtifact({
@@ -781,16 +664,12 @@ describe('release target contract', () => {
 				})
 				.pipe(Effect.flip);
 			expect(failure.message).toBe('Release smoke archive checksum mismatch');
-		}).pipe(
-			Effect.scoped,
-			Effect.provide(makeReleaseHostLive()),
-			Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer))
-		)
+		})
 	);
 
 	it.effect('rejects a foreign native target before reading its archive', () =>
 		Effect.gen(function* () {
-			const host = yield* release.hostTargetId();
+			const host = yield* release.hostTargetId;
 			const foreign = host === 'windows-x64' ? 'linux-x64' : 'windows-x64';
 			const failure = yield* release
 				.smokeReleaseArtifact({
@@ -803,27 +682,28 @@ describe('release target contract', () => {
 			expect(failure.message).toBe(
 				`Release smoke target ${foreign} does not match native host ${host}`
 			);
-		}).pipe(Effect.provide(makeReleaseHostLive()))
+		})
 	);
 
 	it.effect('reports a failed native check after resolving pinned dependencies', () =>
 		Effect.gen(function* () {
+			const path = yield* Path.Path;
 			const fs = yield* FileSystem.FileSystem;
 			const zipper = yield* Config.option(Config.String('PLATFORM_CLI_TEST_ZIPPER'));
 			const targets = release.RELEASE_TARGETS;
-			const releaseRoot = joinPath(process.cwd(), 'dist', 'release');
+			const releaseRoot = path.join(process.cwd(), 'dist', 'release');
 			yield* fs.makeDirectory(releaseRoot, { recursive: true });
 			const root = yield* fs.makeTempDirectoryScoped({
 				directory: releaseRoot,
 				prefix: '.tmp-native-smoke-'
 			});
 
-			const source = joinPath(root, 'akua-fixture');
-			const outputDir = joinPath(root, 'release');
-			const smokeLog = joinPath(root, 'smoke.log');
+			const source = path.join(root, 'akua-fixture');
+			const outputDir = path.join(root, 'release');
+			const smokeLog = path.join(root, 'smoke.log');
 			yield* fs.writeFileString(
 				source,
-				`#!/bin/sh\nprintf '%s\\n' "$*" >> '${smokeLog}'\ncase "$1" in\n  --version) echo '{"status":"ok","data":{"version":"1.2.3"}}' ;;\n  --help) echo 'Usage: akua' ;;\n  commands) echo 'commands[1]' ;;\n  pkg)\n    case "$2" in\n      version) echo '{"version":"0.8.26"}' ;;\n      init) mkdir -p \"$3\"; echo fixture > \"$3/inputs.example.yaml\"; echo '{}' ;;\n      lock) test "$3" = --check || exit 2; touch dependencies-ready; echo '{}' ;;\n      check) if test -f '${smokeLog}.fail-check'; then echo '{"status":"fail","checks":[{"error":"fixture check failed"}]}'; echo 'fixture stderr diagnostic' >&2; exit 1; fi; test -f dependencies-ready || exit 1; test -f inputs.example.yaml || exit 2; echo '{}' ;;\n      render) test -f dependencies-ready || exit 1; test -f inputs.example.yaml || exit 2; mkdir -p deploy; echo manifest > deploy/manifest.yaml; echo '{}' ;;\n      *) exit 2 ;;\n    esac\n    ;;\n  *) exit 2 ;;\nesac\n`
+				`#!/bin/sh\nprintf '%s\\n' "$*" >> '${smokeLog}'\ncase "$1" in\n  --version) echo '{"status":"ok","data":{"version":"1.2.3"}}' ;;\n  --help) echo 'Usage: akua' ;;\n  commands) echo 'commands[1]' ;;\n  pkg)\n    case "$2" in\n      version) echo '{"version":"0.8.26"}' ;;\n      init) mkdir -p "$3"; echo fixture > "$3/inputs.example.yaml"; echo '{}' ;;\n      lock) test "$3" = --check || exit 2; touch dependencies-ready; echo '{}' ;;\n      check) if test -f '${smokeLog}.fail-check'; then echo '{"status":"fail","checks":[{"error":"fixture check failed"}]}'; echo 'fixture stderr diagnostic' >&2; exit 1; fi; test -f dependencies-ready || exit 1; test -f inputs.example.yaml || exit 2; echo '{}' ;;\n      render) test -f dependencies-ready || exit 1; test -f inputs.example.yaml || exit 2; mkdir -p deploy; echo manifest > deploy/manifest.yaml; echo '{}' ;;\n      *) exit 2 ;;\n    esac\n    ;;\n  *) exit 2 ;;\nesac\n`
 			);
 			yield* fs.chmod(source, 0o755);
 			yield* release.packageExistingExecutables({
@@ -835,11 +715,11 @@ describe('release target contract', () => {
 				zipperPath: Option.getOrUndefined(zipper)
 			});
 
-			const targetId = yield* release.hostTargetId();
+			const targetId = yield* release.hostTargetId;
 			const target = RELEASE_TARGETS.find((candidate) => candidate.id === targetId);
 			if (target === undefined) return yield* Effect.die('Missing native release target');
 			const archiveSha256 = yield* release.sha256(
-				yield* fs.readFile(joinPath(outputDir, release.artifactName('1.2.3', target)))
+				yield* fs.readFile(path.join(outputDir, release.artifactName('1.2.3', target)))
 			);
 			yield* release.smokeReleaseArtifact({
 				version: '1.2.3',
@@ -872,71 +752,53 @@ describe('release target contract', () => {
 				'{"status":"fail","checks":[{"error":"fixture check failed"}]}'
 			);
 			expect(failure.message).toContain('fixture stderr diagnostic');
-		}).pipe(
-			Effect.scoped,
-			Effect.provide(makeReleaseHostLive()),
-			Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer))
-		)
+		})
 	);
 
-	test('rejects an install-smoke executable whose longer version contains the expected version', async () => {
-		const targets = release.RELEASE_TARGETS;
-		const hostTargetId = release.hostTargetId as () => Effect.Effect<string, Error, ReleaseHost>;
-		const packageExistingExecutables = release.packageExistingExecutables as (input: {
-			version: string;
-			outputDir: string;
-			binaries: Record<string, string>;
-			packageVersion: string;
-			sourceSha: string;
-		}) => Effect.Effect<void, Error>;
-		const smokeReleaseArtifact = release.smokeReleaseArtifact as (input: {
-			version: string;
-			outputDir: string;
-			targetId: string;
-			archiveSha256: string;
-		}) => Effect.Effect<void, Error>;
-		const root = await makeReleaseTempDir();
-
-		try {
-			const source = joinPath(root, 'akua-fixture');
-			const outputDir = joinPath(root, 'release');
-			await writeFileString(
-				source,
-				'#!/bin/sh\ncase "$1" in\n  --version) echo \'{"status":"ok","data":{"version":"11.2.3"}}\' ;;\n  --help) echo \'Usage: akua\' ;;\n  commands) echo \'commands[1]\' ;;\n  *) exit 2 ;;\nesac\n'
-			);
-			await chmodPath(source, 0o755);
-			await runRelease(
-				packageExistingExecutables({
+	it.effect(
+		'rejects an install-smoke executable whose longer version contains the expected version',
+		() =>
+			Effect.gen(function* () {
+				const path = yield* Path.Path;
+				const fs = yield* FileSystem.FileSystem;
+				const targets = release.RELEASE_TARGETS;
+				const hostTargetId = release.hostTargetId;
+				const packageExistingExecutables = release.packageExistingExecutables;
+				const smokeReleaseArtifact = release.smokeReleaseArtifact;
+				const root = yield* releaseTempDirectory;
+				const source = path.join(root, 'akua-fixture');
+				const outputDir = path.join(root, 'release');
+				yield* fs.writeFileString(
+					source,
+					'#!/bin/sh\ncase "$1" in\n  --version) echo \'{"status":"ok","data":{"version":"11.2.3"}}\' ;;\n  --help) echo \'Usage: akua\' ;;\n  commands) echo \'commands[1]\' ;;\n  *) exit 2 ;;\nesac\n'
+				);
+				yield* fs.chmod(source, 0o755);
+				yield* packageExistingExecutables({
 					version: '1.2.3',
 					outputDir,
 					binaries: Object.fromEntries(targets.map((target) => [target.id, source])),
 					packageVersion: '0.9.6',
 					sourceSha: TEST_SOURCE_SHA
-				})
-			);
+				});
 
-			const targetId = await runRelease(hostTargetId());
-			await expect(
-				runRelease(
-					smokeReleaseArtifact({
-						version: '1.2.3',
-						outputDir,
-						targetId,
-						archiveSha256: await runRelease(
-							Effect.gen(function* () {
+				const targetId = yield* hostTargetId;
+				expect(
+					(yield* Effect.flip(
+						smokeReleaseArtifact({
+							version: '1.2.3',
+							outputDir,
+							targetId,
+							archiveSha256: yield* Effect.gen(function* () {
 								const fs = yield* FileSystem.FileSystem;
 								const target = RELEASE_TARGETS.find((candidate) => candidate.id === targetId);
 								if (target === undefined) return yield* Effect.die('Missing native release target');
 								return yield* release.sha256(
-									yield* fs.readFile(joinPath(outputDir, release.artifactName('1.2.3', target)))
+									yield* fs.readFile(path.join(outputDir, release.artifactName('1.2.3', target)))
 								);
-							}).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer)))
-						)
-					})
-				)
-			).rejects.toThrow('unexpected version');
-		} finally {
-			await removePath(root, { recursive: true, force: true });
-		}
-	});
+							})
+						})
+					)).message
+				).toContain('unexpected version');
+			})
+	);
 });

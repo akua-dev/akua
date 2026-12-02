@@ -1,4 +1,5 @@
-import { describe, expect, it } from '@effect/vitest';
+import { BunServices } from '@effect/platform-bun';
+import { expect, layer } from '@effect/vitest';
 import { Effect } from 'effect';
 
 import { type FakeApi, runAkua, temporaryHome, writeConfigFile } from './fake-api';
@@ -38,8 +39,9 @@ const billingApi: FakeApi = (request) => {
 		return { body: account };
 	return { status: 404, body: { success: false, errors: [{ code: 7002, message: 'Not found' }] } };
 };
+const hostTests = layer(BunServices.layer);
 
-describe('akua billing-accounts', () => {
+hostTests('akua billing-accounts', (it) => {
 	it.effect('list --workspace sends the Workspace as Akua-Context', () =>
 		Effect.gen(function* () {
 			const home = yield* temporaryHome;

@@ -1,5 +1,5 @@
-import { describe, expect, it } from '@effect/vitest';
-import { Effect, FileSystem, Path, Schema } from 'effect';
+import { expect, layer } from '@effect/vitest';
+import { Cause, Effect, FileSystem, Path, Schema } from 'effect';
 import * as Yaml from 'effect/encoding/Yaml';
 import { BunServices } from '@effect/platform-bun';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -34,7 +34,12 @@ const Job = Schema.Struct({
 const readWorkflow = Effect.fn('readWorkflow')(function* () {
 	const fs = yield* FileSystem.FileSystem;
 	const content = yield* fs.readFileString('../../.github/workflows/cli.yml');
-	return yield* Schema.decodeUnknownEffect(Workflow)(yield* Effect.try(() => Yaml.parse(content)));
+	return yield* Schema.decodeUnknownEffect(Workflow)(
+		yield* Effect.try({
+			try: () => Yaml.parse(content),
+			catch: (cause) => new Cause.UnknownError(cause)
+		})
+	);
 });
 const Workflow = Schema.Struct({
 	on: Schema.Struct({
@@ -48,7 +53,7 @@ const Workflow = Schema.Struct({
 	jobs: Schema.Record(Schema.String, Job)
 });
 
-describe('advisory public CI contract', () => {
+layer(BunServices.layer, { excludeTestServices: true })('advisory public CI contract', (it) => {
 	it.effect(
 		'checks source changes and smokes published assets without a release builder or writer',
 		() =>
@@ -78,10 +83,10 @@ describe('advisory public CI contract', () => {
 							expect(step.uses).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
 							expect(step.uses.split('@')[0]).toMatch(/^(actions\/checkout|oven-sh\/setup-bun)$/);
 						}
-			}).pipe(Effect.provide(BunServices.layer))
+			})
 	);
 
-	it.live.each(RELEASE_TARGETS)('downloads and admits only the published $id archive', (target) =>
+	it.effect.each(RELEASE_TARGETS)('downloads and admits only the published $id archive', (target) =>
 		Effect.gen(function* () {
 			const workflow = yield* readWorkflow();
 			const step = workflow.jobs['install-smoke']?.steps.find(
@@ -149,6 +154,6 @@ describe('advisory public CI contract', () => {
 				'--archive-sha256',
 				digest
 			]);
-		}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
+		})
 	);
 });

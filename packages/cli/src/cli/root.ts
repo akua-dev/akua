@@ -1,5 +1,7 @@
 import { Command, Flag } from 'effect/cli';
 
+import { FEEDBACK_COMMAND, FEEDBACK_INSTRUCTION } from '../runtime/render';
+
 /**
  * Flags every `akua` command accepts. Output flags are also read before
  * parsing (see `detectOutputMode`) so parse errors render in the right mode.
@@ -45,6 +47,11 @@ export const akua = Command.make('akua').pipe(
 		{
 			command: 'akua commands --json',
 			description: 'Discover every API operation (for scripts and agents)'
+		},
+		{
+			// Shown in every output mode, so coding agents learn when and how to send feedback.
+			command: FEEDBACK_COMMAND,
+			description: FEEDBACK_INSTRUCTION
 		}
 	])
 );

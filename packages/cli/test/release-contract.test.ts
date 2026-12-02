@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@effect/vitest';
+import { describe, expect, it, layer } from '@effect/vitest';
 import { BunServices } from '@effect/platform-bun';
 import { Config, Effect, FileSystem, Layer, Option, Path } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -92,43 +92,47 @@ describe('native smoke archive admission', () => {
 	);
 });
 
-it.live('archives each target with the akua executable alone', () =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
-		const path = yield* Path.Path;
-		const host = yield* ReleaseHost;
-		const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-		const releaseRoot = path.join(process.cwd(), 'dist/release');
-		yield* fs.makeDirectory(releaseRoot, { recursive: true });
-		const root = yield* fs.makeTempDirectoryScoped({ directory: releaseRoot });
-		const executable = path.join(root, 'executable');
-		yield* fs.writeFileString(executable, 'compiled-cli-fixture');
-		const zipper = yield* Config.option(Config.String('PLATFORM_CLI_TEST_ZIPPER'));
-		const zipperPath = Option.isSome(zipper) ? path.resolve(zipper.value) : undefined;
-		for (const target of RELEASE_TARGETS) {
-			const outputDir = path.join(root, target.id);
-			yield* host.packageExistingExecutables({
-				version: '1.2.3',
-				outputDir,
-				binaries: { [target.id]: executable },
-				packageVersion: '0.9.6',
-				sourceSha: TEST_SOURCE_SHA,
-				targetId: target.id,
-				zipperPath
-			});
-			const extracted = path.join(root, `extracted-${target.id}`);
-			yield* fs.makeDirectory(extracted);
-			const archive = path.join(outputDir, artifactName('1.2.3', target));
-			const command =
-				target.archive === 'zip'
-					? zipperPath
-						? ChildProcess.make(zipperPath, ['x', archive], { cwd: extracted })
-						: ChildProcess.make('unzip', ['-q', archive, '-d', extracted])
-					: ChildProcess.make('tar', ['-xzf', archive, '-C', extracted]);
-			expect(Number(yield* spawner.exitCode(command))).toBe(0);
-			expect(yield* fs.readDirectory(extracted)).toEqual([target.executable]);
-			const asset = JSON.parse(yield* fs.readFileString(path.join(outputDir, 'asset.json')));
-			expect(asset.contents).toEqual([target.executable]);
-		}
-	}).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(BunServices.layer, makeReleaseHostLive())))
+layer(Layer.mergeAll(BunServices.layer, makeReleaseHostLive()), { excludeTestServices: true })(
+	(it) => {
+		it.effect('archives each target with the akua executable alone', () =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const path = yield* Path.Path;
+				const host = yield* ReleaseHost;
+				const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+				const releaseRoot = path.join(process.cwd(), 'dist/release');
+				yield* fs.makeDirectory(releaseRoot, { recursive: true });
+				const root = yield* fs.makeTempDirectoryScoped({ directory: releaseRoot });
+				const executable = path.join(root, 'executable');
+				yield* fs.writeFileString(executable, 'compiled-cli-fixture');
+				const zipper = yield* Config.option(Config.String('PLATFORM_CLI_TEST_ZIPPER'));
+				const zipperPath = Option.isSome(zipper) ? path.resolve(zipper.value) : undefined;
+				for (const target of RELEASE_TARGETS) {
+					const outputDir = path.join(root, target.id);
+					yield* host.packageExistingExecutables({
+						version: '1.2.3',
+						outputDir,
+						binaries: { [target.id]: executable },
+						packageVersion: '0.9.6',
+						sourceSha: TEST_SOURCE_SHA,
+						targetId: target.id,
+						zipperPath
+					});
+					const extracted = path.join(root, `extracted-${target.id}`);
+					yield* fs.makeDirectory(extracted);
+					const archive = path.join(outputDir, artifactName('1.2.3', target));
+					const command =
+						target.archive === 'zip'
+							? zipperPath
+								? ChildProcess.make(zipperPath, ['x', archive], { cwd: extracted })
+								: ChildProcess.make('unzip', ['-q', archive, '-d', extracted])
+							: ChildProcess.make('tar', ['-xzf', archive, '-C', extracted]);
+					expect(Number(yield* spawner.exitCode(command))).toBe(0);
+					expect(yield* fs.readDirectory(extracted)).toEqual([target.executable]);
+					const asset = JSON.parse(yield* fs.readFileString(path.join(outputDir, 'asset.json')));
+					expect(asset.contents).toEqual([target.executable]);
+				}
+			})
+		);
+	}
 );

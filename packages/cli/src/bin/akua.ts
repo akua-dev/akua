@@ -4,7 +4,7 @@ import { Effect, Layer, Stdio } from 'effect';
 
 import { runAkua } from '../cli/main';
 import { ExitStatus } from '../runtime/exit-codes';
-import { CliLive, type CliPlatform, PackageCliLive } from '../runtime/services-live';
+import { CliLive, type CliPlatform, PackageCliLayer } from '../runtime/services-live';
 import type { CliServices, PackageCli } from '../runtime/services';
 
 export const VERSION = '0.0.0-dev';
@@ -25,12 +25,16 @@ export const akuaProgram = (
 	version = VERSION
 ) =>
 	Effect.gen(function* () {
-		const stdio = yield* Stdio.Stdio;
-		const code = yield* main(yield* stdio.args, version);
-		if (code !== 0) return yield* new ExitStatus({ code });
-	}).pipe(
-		Effect.provide(CliLive(version, packageCli)),
-		Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer))
-	);
+		const context = yield* Layer.build(
+			CliLive(version, packageCli).pipe(
+				Layer.provideMerge(Layer.mergeAll(BunServices.layer, BunCrypto.layer))
+			)
+		);
+		return yield* Effect.gen(function* () {
+			const stdio = yield* Stdio.Stdio;
+			const code = yield* main(yield* stdio.args, version);
+			if (code !== 0) return yield* new ExitStatus({ code });
+		}).pipe(Effect.provideContext(context));
+	}).pipe(Effect.scoped);
 
-if (import.meta.main) BunRuntime.runMain(akuaProgram(PackageCliLive));
+if (import.meta.main) BunRuntime.runMain(akuaProgram(PackageCliLayer));

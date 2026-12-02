@@ -280,7 +280,7 @@ const tarballVerify = (context: Pick<VerbContext, "fetchers" | "version">, flags
   readonly tarball: string
   readonly sig: Option.Option<string>
   readonly publicKey: Option.Option<string>
-  readonly workspace: string
+  readonly dir: string
 }, mode: "json" | "text") =>
   Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
@@ -308,7 +308,7 @@ const tarballVerify = (context: Pick<VerbContext, "fetchers" | "version">, flags
       )
     const publicKey = Option.isSome(flags.publicKey)
       ? Option.some(yield* readKey(flags.publicKey.value))
-      : yield* loadManifestForLock(flags.workspace).pipe(
+      : yield* loadManifestForLock(flags.dir).pipe(
         Effect.map((manifest) => Option.fromUndefinedOr(manifest.signing?.cosign_public_key)),
         Effect.catchIf(
           (error) => error.error.message.startsWith("akua.toml not found"),
@@ -317,7 +317,7 @@ const tarballVerify = (context: Pick<VerbContext, "fetchers" | "version">, flags
         ),
         Effect.flatMap((relative) =>
           Option.isSome(relative)
-            ? readKey(joinPath(flags.workspace, relative.value)).pipe(Effect.map(Option.some))
+            ? readKey(joinPath(flags.dir, relative.value)).pipe(Effect.map(Option.some))
             : Effect.succeedNone
         )
       )
@@ -373,7 +373,7 @@ export const verify = (context: Pick<VerbContext, "fetchers" | "version">) =>
     "verify",
     {
       ...universal,
-      workspace: Flag.String("workspace").pipe(Flag.withDefault("."), Flag.withDescription("Workspace root")),
+      dir: Flag.String("dir").pipe(Flag.withDefault("."), Flag.withDescription("Package directory containing akua.toml")),
       tarball: Flag.String("tarball").pipe(Flag.optional, Flag.withDescription("Verify a packed .tar.gz instead")),
       sig: Flag.String("sig").pipe(Flag.optional, Flag.withDescription("The .akuasig sidecar (default <tarball>.akuasig)")),
       publicKey: Flag.String("public-key").pipe(
@@ -388,7 +388,7 @@ export const verify = (context: Pick<VerbContext, "fetchers" | "version">) =>
         if (Option.isSome(flags.tarball)) {
           return yield* tarballVerify(context, { ...flags, tarball: flags.tarball.value }, mode)
         }
-        return yield* workspaceVerify(context, flags.workspace, mode)
+        return yield* workspaceVerify(context, flags.dir, mode)
       })
     )
   ).pipe(Command.withDescription("Check akua.lock against akua.toml, or a tarball against its signature"))

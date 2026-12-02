@@ -17,13 +17,13 @@ export const remove = (context: VerbContext) =>
         Flag.withDefault(false),
         Flag.withDescription("No-op when the dep is already absent")
       ),
-      workspace: Flag.String("workspace").pipe(Flag.withDefault("."), Flag.withDescription("Workspace root"))
+      dir: Flag.String("dir").pipe(Flag.withDefault("."), Flag.withDescription("Package directory containing akua.toml"))
     },
     verb(
       "akuapkg.remove",
       writes,
       Effect.fnUntraced(function*(flags, mode) {
-        const manifest = yield* loadManifest(flags.workspace).pipe(
+        const manifest = yield* loadManifest(flags.dir).pipe(
           Effect.catchTags({
             ManifestMissing: (missing) => Effect.fail(manifestFailure(missing)),
             ManifestInvalid: (invalid) => Effect.fail(manifestFailure(invalid))
@@ -41,15 +41,15 @@ export const remove = (context: VerbContext) =>
         }
         if (removed) {
           const rest = Object.entries(manifest.dependencies ?? {}).filter(([name]) => name !== flags.name)
-          yield* saveManifest(flags.workspace, { ...manifest, dependencies: Object.fromEntries(rest) })
+          yield* saveManifest(flags.dir, { ...manifest, dependencies: Object.fromEntries(rest) })
           // Keep `verify` green: prune the lock entries too, when there is a lock.
-          const lock = yield* loadLock(flags.workspace)
+          const lock = yield* loadLock(flags.dir)
           if (Option.isSome(lock)) {
             const packages = lock.value.package ?? []
             const kept = packages.filter((entry) => entry.name !== flags.name)
-            if (kept.length !== packages.length) yield* saveLock(flags.workspace, { ...lock.value, package: kept }, context.name)
+            if (kept.length !== packages.length) yield* saveLock(flags.dir, { ...lock.value, package: kept }, context.name)
           }
-          yield* removeGeneratedCrds(flags.workspace, flags.name)
+          yield* removeGeneratedCrds(flags.dir, flags.name)
         }
         yield* emit(
           mode,

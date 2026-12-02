@@ -9,7 +9,7 @@ compatibility: Requires an ECDSA P-256 private key in PKCS#8 PEM (for example fr
 
 ## Steps
 
-1. Configure the keys in `akua.toml` (paths relative to the workspace):
+1. Configure the keys in `akua.toml` (paths relative to the Package directory):
 
    ```toml
    [signing]
@@ -35,7 +35,7 @@ compatibility: Requires an ECDSA P-256 private key in PKCS#8 PEM (for example fr
    akua pkg publish --ref oci://REGISTRY/REPO
    ```
 
-   `publish` packs the workspace (without `replace` overrides), pushes it,
+   `publish` packs the Package directory (without `replace` overrides), pushes it,
    signs the manifest digest with cosign and pushes a SLSA v1 attestation.
    Without `cosign_private_key` it publishes unsigned; `--no-sign` and
    `--no-attest` turn signing and attestation off explicitly.

@@ -397,6 +397,16 @@ fn parse_literal_type(s: &str) -> Option<(&str, &str)> {
     Some((&s[..open], &s[open + 1..s.len() - 1]))
 }
 
+/// The attribute's default as KCL prints it, or `None` when it has no
+/// usable default. KCL rejects None and Undefined on a non-optional
+/// attribute, so those still need input and are not exported as defaults.
+fn kcl_default(t: &kcl_lang::KclType) -> Option<&str> {
+    match t.default.as_str() {
+        "" | "None" | "Undefined" => None,
+        default => Some(default),
+    }
+}
+
 fn kcl_default_to_json(default: &str) -> Value {
     match default {
         "True" => json!(true),
@@ -450,11 +460,21 @@ fn kcl_type_to_json_schema(t: &kcl_lang::KclType, attr_name: &str, ast: &SchemaA
                 };
                 out.insert("properties".to_string(), Value::Object(props));
             }
-            if !t.required.is_empty() {
-                out.insert(
-                    "required".to_string(),
-                    Value::Array(t.required.iter().map(|s| json!(s)).collect()),
-                );
+            // KCL's `required` lists every non-optional attribute, defaulted
+            // ones too. A default resolves the field without input, so JSON
+            // Schema requires only the attributes without one.
+            let required: Vec<Value> = t
+                .required
+                .iter()
+                .filter(|name| {
+                    t.properties
+                        .get(name.as_str())
+                        .is_none_or(|prop| kcl_default(prop).is_none())
+                })
+                .map(|name| json!(name))
+                .collect();
+            if !required.is_empty() {
+                out.insert("required".to_string(), Value::Array(required));
             }
         }
         "str" => {
@@ -534,11 +554,11 @@ fn kcl_type_to_json_schema(t: &kcl_lang::KclType, attr_name: &str, ast: &SchemaA
         }
     }
 
-    if !t.default.is_empty() {
+    if let Some(default) = kcl_default(t) {
         // KCL stores defaults as their literal-source representation.
         // Try KCL booleans + JSON-compatible literals first, then
         // fall back to the raw string.
-        out.insert("default".to_string(), kcl_default_to_json(&t.default));
+        out.insert("default".to_string(), kcl_default_to_json(default));
     }
 
     Value::Object(out)
@@ -584,14 +604,68 @@ schema Input:
 resources = []
 "#,
         );
-        let req = schema["required"].as_array().unwrap();
-        let req: Vec<&str> = req.iter().filter_map(|v| v.as_str()).collect();
-        assert!(req.contains(&"name"), "required={req:?}");
-        assert!(
-            !req.contains(&"label"),
-            "label is optional, required={req:?}"
-        );
+        // A default resolves the field without input, so only `name`
+        // must be supplied (docs/package-format.md, Input schema).
+        assert_eq!(schema["required"], json!(["name"]));
         assert_eq!(schema["properties"]["replicas"]["default"], json!(3));
+    }
+
+    #[test]
+    fn inherited_defaults_and_none_defaults_follow_required_rules() {
+        let schema = export(
+            r#"
+schema Base:
+    replicas: int = 1
+    owner: str
+
+schema Input(Base):
+    name: str
+    image: str = None
+
+resources = []
+"#,
+        );
+        // `replicas` is defaulted in the base schema; a None default on a
+        // non-optional attribute still has to be supplied.
+        assert_eq!(schema["required"], json!(["name", "image", "owner"]));
+        assert!(
+            schema["properties"]["image"].get("default").is_none(),
+            "image={}",
+            schema["properties"]["image"]
+        );
+    }
+
+    #[test]
+    fn nested_schemas_require_only_fields_without_defaults() {
+        let schema = export(
+            r#"
+schema Address:
+    city: str
+    zip: int = 10115
+
+schema Defaults:
+    region: str = "eu"
+
+schema Input:
+    address: Address
+    defaults: Defaults
+
+resources = []
+"#,
+        );
+        assert_eq!(schema["required"], json!(["address", "defaults"]));
+        let props = &schema["properties"];
+        assert_eq!(props["address"]["required"], json!(["city"]));
+        assert_eq!(
+            props["address"]["properties"]["zip"]["default"],
+            json!(10115)
+        );
+        // Every field has a default: no empty `required` array.
+        assert!(
+            props["defaults"].get("required").is_none(),
+            "defaults={}",
+            props["defaults"]
+        );
     }
 
     #[test]

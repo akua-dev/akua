@@ -11,9 +11,9 @@ import type {
 } from '../src/api/contract';
 import { kebab, operationInputs } from '../src/api/inputs';
 import { requestDocument } from '../src/api/request';
-import { ScriptCliLive } from './runtime/cli-live';
+import { ScriptCliLayer } from './runtime/cli-live';
 import { ScriptFiles, ScriptValidationFailure } from './runtime/services';
-import { ScriptLive } from './runtime/services-live';
+import { ScriptLayer } from './runtime/services-live';
 
 const SPEC_PATH = 'src/generated/openapi-public.json';
 export const CONTRACT_OUTPUT_PATH = 'src/generated/contract.gen.ts';
@@ -475,9 +475,15 @@ if (import.meta.main) {
 			})
 		);
 	})(
-		Command.run(generateContractCommand, { version: '1.0.0' }).pipe(
-			Effect.provide(ScriptCliLive),
-			Effect.provide(Layer.provide(ScriptLive, BunServices.layer))
+		Effect.scoped(
+			Effect.gen(function* () {
+				const context = yield* Layer.build(
+					Layer.merge(ScriptCliLayer, ScriptLayer.pipe(Layer.provide(BunServices.layer)))
+				);
+				return yield* Command.run(generateContractCommand, { version: '1.0.0' }).pipe(
+					Effect.provideContext(context)
+				);
+			})
 		)
 	);
 }

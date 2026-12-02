@@ -1,6 +1,8 @@
 import { Effect, Layer } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 
+import type { OutputMode } from './mode';
+
 export interface UserAgentContext {
 	readonly cliVersion: string;
 	readonly platform: string;
@@ -45,3 +47,21 @@ export function AkuaHttpClientLive(cliVersion: string): Layer.Layer<HttpClient.H
 		})
 	).pipe(Layer.provide(FetchHttpClient.layer));
 }
+
+/**
+ * The `akua-surface` header Akua's product analytics split usage by: `cli-agent` when a coding
+ * agent or other automation drives the CLI (agent output), `cli` otherwise. It names how the
+ * CLI is used and nothing about who uses it; the API only uses it to refine the credential's
+ * own surface.
+ */
+export const surfaceHeader = 'akua-surface';
+
+export const cliSurface = (mode: OutputMode): 'cli' | 'cli-agent' =>
+	mode === 'agent' ? 'cli-agent' : 'cli';
+
+/** Every request this command makes names the CLI surface its output mode implies. */
+export const withCliSurface = (mode: OutputMode) =>
+	Effect.updateService(
+		HttpClient.HttpClient,
+		HttpClient.mapRequest(HttpClientRequest.setHeader(surfaceHeader, cliSurface(mode)))
+	);

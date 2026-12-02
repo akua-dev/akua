@@ -544,7 +544,7 @@ function parseReportedVersion(output: string): Effect.Effect<unknown, ReleaseFai
 	return attempt('parse executable version response', () => JSON.parse(output)).pipe(
 		Effect.map(versionFromPayload),
 		// An unparseable executable version is represented as absent and rejected by the caller.
-		Effect.catch(discardError(Effect.succeed(undefined)))
+		Effect.catch(discardError(Effect.void))
 	);
 }
 
@@ -788,14 +788,14 @@ function parseReleaseManifest(value: unknown): Effect.Effect<ReleaseManifest, Re
 	}
 	return Effect.gen(function* () {
 		const provenance = yield* parseReleaseProvenance(value);
-		const projection = yield* Schema.decodeUnknownEffect(
+		const projection = yield* Schema.decodeEffect(
 			Schema.Struct({ projection: Schema.optionalKey(ReleaseProjection) })
 		)(value).pipe(
 			Effect.mapError(
 				(cause) => new ReleaseFailure({ message: 'Release projection is invalid', cause })
 			)
 		);
-		const assets = yield* Effect.all(rawAssets.map(parseReleaseAsset));
+		const assets = yield* Effect.forEach(rawAssets, parseReleaseAsset);
 		return {
 			schema_version: 1,
 			executable: 'akua',
@@ -938,39 +938,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export const makeReleaseHostLive = (zipperPath?: string) =>
-	Layer.succeed(ReleaseHost, {
-		sha256: (bytes) =>
-			sha256(bytes).pipe(Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer))),
-		hostTargetId: attempt('read release host', () => ({
-			platform: process.platform,
-			arch: process.arch
-		})).pipe(Effect.flatMap(({ platform, arch }) => releaseTargetIdForHost(platform, arch))),
-		planUploads: (candidateDir, existingDir, version) =>
-			planReleaseUploads(candidateDir, existingDir, version).pipe(
-				Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer))
-			),
-		assertSafeOutputDirectory: (outputDir) =>
-			assertSafeOutputDirectory(outputDir).pipe(
-				Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer))
-			),
-		packageExistingExecutables: (input) =>
-			packageExistingExecutables(input).pipe(
-				Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer))
-			),
-		assembleReleasePackages: (input) =>
-			assembleReleasePackages(input).pipe(
-				Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer))
-			),
-		packageRelease: (input) =>
-			packageRelease(input).pipe(
-				Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer))
-			),
-		smokeReleaseArtifact: (input) =>
-			smokeReleaseArtifact(input).pipe(
-				Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer))
-			),
-		verifyReleaseDirectory: (outputDir, version) =>
-			verifyReleaseDirectory(outputDir, version, zipperPath).pipe(
-				Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer))
-			)
-	});
+	Layer.effect(
+		ReleaseHost,
+		Effect.gen(function* () {
+			const platform = yield* Layer.build(Layer.mergeAll(BunServices.layer, BunCrypto.layer));
+			return ReleaseHost.of({
+				sha256: (bytes) => sha256(bytes).pipe(Effect.provideContext(platform)),
+				hostTargetId: attempt('read release host', () => ({
+					platform: process.platform,
+					arch: process.arch
+				})).pipe(Effect.flatMap(({ platform, arch }) => releaseTargetIdForHost(platform, arch))),
+				planUploads: (candidateDir, existingDir, version) =>
+					planReleaseUploads(candidateDir, existingDir, version).pipe(
+						Effect.provideContext(platform)
+					),
+				assertSafeOutputDirectory: (outputDir) =>
+					assertSafeOutputDirectory(outputDir).pipe(Effect.provideContext(platform)),
+				packageExistingExecutables: (input) =>
+					packageExistingExecutables(input).pipe(Effect.provideContext(platform)),
+				assembleReleasePackages: (input) =>
+					assembleReleasePackages(input).pipe(Effect.provideContext(platform)),
+				packageRelease: (input) => packageRelease(input).pipe(Effect.provideContext(platform)),
+				smokeReleaseArtifact: (input) =>
+					smokeReleaseArtifact(input).pipe(Effect.provideContext(platform)),
+				verifyReleaseDirectory: (outputDir, version) =>
+					verifyReleaseDirectory(outputDir, version, zipperPath).pipe(
+						Effect.provideContext(platform)
+					)
+			});
+		})
+	);

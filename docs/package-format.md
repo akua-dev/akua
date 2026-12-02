@@ -161,6 +161,39 @@ that path before evaluating with the final bound URL; it applies only the final
 output. Keep the HTTP output path independent of `primary_url`. Hosts must not
 inject fields a Package has not declared.
 
+### Sensitive inputs
+
+`@ui(sensitive=True)` (or `@ui(widget="password")`) marks an input whose
+value must stay out of the rendered manifests. An install host, Akua's
+included, renders the Package with a placeholder in its place and puts the
+real value only into the Secret key the placeholder lands in. Two rules
+follow:
+
+- **The placeholder must be the whole value of a Secret key.** A host
+  refuses it in a ConfigMap, an environment value or a longer string. Read
+  the key with `secretKeyRef`, and build a composed value, such as a
+  connection URL, in the container's `env` with Kubernetes' `$(VAR)`
+  expansion. The variable must come before the value that uses it, and
+  the value is inserted as is, so a password in a URL must be URL-safe:
+
+  ```kcl
+  env = [
+      {name = "DB_PASSWORD", valueFrom.secretKeyRef = {name = "${_name}-db", key = "password"}}
+      {name = "DATABASE_URL", value = "postgres://app:$(DB_PASSWORD)@${_name}-db:5432/app"}
+  ]
+  ```
+
+- **A `check:` can only test a sensitive input for presence.** A check
+  reads the placeholder, so a length check passes by chance and a pattern
+  check always fails. An empty value stays empty, an unset one stays unset
+  and a set one stays non-empty, so these hold: `x == ""`, `x != ""`,
+  `x != None`, `x is not None`, `not x`, `x` as a condition, and
+  `all v in [x, y] { v != "" }` (or `any`). Validate the value itself in
+  the application. `akuapkg check` reports any other read as
+  `E_CHECK_SENSITIVE_INPUT`, and `akuapkg publish` refuses the Package.
+  The check is textual: it follows attributes through schemas of the same
+  `package.k`, not through aliases, string interpolation or other files.
+
 ## Calling engines
 
 ### Helm charts

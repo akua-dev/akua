@@ -1,16 +1,16 @@
 import { Context, Effect, Schema } from 'effect';
 
-export class ScriptHostFailure extends Schema.TaggedError<ScriptHostFailure>()(
-	'ScriptHostFailure',
-	{
-		cause: Schema.Defect()
-	}
-) {}
+export class ScriptHostFailure extends Schema.TaggedError<
+	ScriptHostFailure,
+	{ readonly brand: unique symbol }
+>()('ScriptHostFailure', {
+	cause: Schema.Defect()
+}) {}
 
-export class ScriptValidationFailure extends Schema.TaggedError<ScriptValidationFailure>()(
-	'ScriptValidationFailure',
-	{ message: Schema.String }
-) {}
+export class ScriptValidationFailure extends Schema.TaggedError<
+	ScriptValidationFailure,
+	{ readonly brand: unique symbol }
+>()('ScriptValidationFailure', { message: Schema.String }) {}
 
 export class ScriptHttp extends Context.Service<
 	ScriptHttp,

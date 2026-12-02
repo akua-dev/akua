@@ -5,20 +5,22 @@ import type { OutputMode } from './mode';
 import { renderError, renderStreamSuccess, renderSuccess, type RenderEnvelope } from './render';
 import { Console, type SecureConfigFailure } from './services';
 
-export class DeviceRequestFailure extends Schema.TaggedError<DeviceRequestFailure>()(
-	'DeviceRequestFailure',
-	{ cause: Schema.optionalKey(Schema.Defect()) }
-) {}
+export class DeviceRequestFailure extends Schema.TaggedError<
+	DeviceRequestFailure,
+	{ readonly brand: unique symbol }
+>()('DeviceRequestFailure', { cause: Schema.optionalKey(Schema.Defect()) }) {}
 
-export class DeviceCancelledFailure extends Schema.TaggedError<DeviceCancelledFailure>()(
-	'DeviceCancelledFailure',
-	{ cause: Schema.optionalKey(Schema.Defect()) }
-) {}
+export class DeviceCancelledFailure extends Schema.TaggedError<
+	DeviceCancelledFailure,
+	{ readonly brand: unique symbol }
+>()('DeviceCancelledFailure', { cause: Schema.optionalKey(Schema.Defect()) }) {}
 
-export class DeviceAuthorizationFailure extends Schema.TaggedError<DeviceAuthorizationFailure>()(
-	'DeviceAuthorizationFailure',
-	{ reason: Schema.Literals(['access_denied', 'expired_token']) }
-) {}
+export class DeviceAuthorizationFailure extends Schema.TaggedError<
+	DeviceAuthorizationFailure,
+	{ readonly brand: unique symbol }
+>()('DeviceAuthorizationFailure', {
+	reason: Schema.Literals(['access_denied', 'expired_token'])
+}) {}
 
 export type CliFailure =
 	| UsageFailure
@@ -30,6 +32,8 @@ export type CliFailure =
 
 export interface CliRenderer {
 	readonly mode: OutputMode;
+	/** False while running `akua feedback`, whose failures do not suggest sending feedback. */
+	readonly feedbackHint?: boolean;
 }
 
 /** Runs a command, writes its result or failure for the output mode, and returns the exit code. */
@@ -43,7 +47,7 @@ export const runCli = Effect.fnUntraced(function* <R>(
 			envelope.bytes !== undefined
 				? Stream.runForEach(envelope.bytes, console.writeStdoutBytes).pipe(
 						Effect.matchEffect({
-							onFailure: (failure) => writeCliFailure(console, failure, renderer.mode),
+							onFailure: (failure) => writeCliFailure(console, failure, renderer),
 							onSuccess: () => Effect.succeed(0)
 						})
 					)
@@ -53,11 +57,11 @@ export const runCli = Effect.fnUntraced(function* <R>(
 							console.writeStdout(renderStreamSuccess(envelope, value, renderer.mode))
 						).pipe(
 							Effect.matchEffect({
-								onFailure: (failure) => writeCliFailure(console, failure, renderer.mode),
+								onFailure: (failure) => writeCliFailure(console, failure, renderer),
 								onSuccess: () => Effect.succeed(0)
 							})
 						),
-		onFailure: (failure) => writeCliFailure(console, failure, renderer.mode)
+		onFailure: (failure) => writeCliFailure(console, failure, renderer)
 	});
 });
 
@@ -66,10 +70,18 @@ function writeCliFailure(
 		readonly writeStdout: (value: string) => Effect.Effect<void>;
 	},
 	failure: CliFailure,
-	mode: OutputMode
+	renderer: CliRenderer
 ): Effect.Effect<number> {
 	const error = toCliError(failure);
-	return console.writeStdout(renderError(error, mode)).pipe(Effect.as(error.exitStatus));
+	return console
+		.writeStdout(
+			renderError(
+				error,
+				renderer.mode,
+				renderer.feedbackHint === undefined ? {} : { feedbackHint: renderer.feedbackHint }
+			)
+		)
+		.pipe(Effect.as(error.exitStatus));
 }
 
 export function toCliError(failure: CliFailure): AkuaCliError {

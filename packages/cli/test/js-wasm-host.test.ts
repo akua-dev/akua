@@ -1,6 +1,6 @@
-import { expect, it } from '@effect/vitest';
-import { Effect } from 'effect';
-import { WasmHost } from '@akua-dev/sdk/host';
+import { expect, layer } from '@effect/vitest';
+import { Effect, Layer } from 'effect';
+import { type Command, WasmHost } from '@akua-dev/sdk/host';
 import { JsWasmCompiler, JsWasmHost } from '@akua-dev/sdk/host-js';
 
 // (module (memory (export "memory") 1) (func (export "_start"))
@@ -12,42 +12,43 @@ const commandWasm = new Uint8Array([
 	0, 65, 0, 11
 ]);
 
-it.effect('runs a prepared JS Wasm command inside a synchronous Package plugin callback', () =>
-	Effect.gen(function* () {
-		const host = yield* WasmHost;
-		const command = yield* host.command('plugin-child', commandWasm);
-		const invokePlugin = () =>
-			Effect.runSync(
-				command.run({
-					stdin: new Uint8Array(),
-					preopens: [],
-					kclPlugin: () => '{}'
-				})
-			);
-		const result = yield* Effect.sync(invokePlugin);
-		expect(result.exitCode).toBe(0);
-		expect(result.stdout).toEqual(new Uint8Array());
-	}).pipe(Effect.provide(JsWasmHost))
-);
+// Package plugins call prepared commands synchronously at the WASM host boundary.
+const invokePlugin = (command: Command) =>
+	Effect.runSync(command.run({ stdin: new Uint8Array(), preopens: [], kclPlugin: () => '{}' }));
+layer(JsWasmHost)((it) => {
+	it.effect('runs a prepared JS Wasm command inside a synchronous Package plugin callback', () =>
+		Effect.gen(function* () {
+			const host = yield* WasmHost;
+			const command = yield* host.command('plugin-child', commandWasm);
+			const result = invokePlugin(command);
+			expect(result.exitCode).toBe(0);
+			expect(result.stdout).toEqual(new Uint8Array());
+		})
+	);
+});
 
-it.effect('uses an injected precompiled module in a runtime without byte compilation', () =>
-	Effect.gen(function* () {
-		const module = yield* Effect.promise(() => WebAssembly.compile(commandWasm));
-		return yield* Effect.gen(function* () {
+const compilerLayer = Layer.effect(
+	JsWasmCompiler,
+	Effect.map(
+		Effect.promise(() => WebAssembly.compile(commandWasm)),
+		(module) => (name: string) =>
+			Effect.sync(() => {
+				expect(name).toBe('precompiled-child');
+				return module;
+			})
+	)
+);
+layer(JsWasmHost.pipe(Layer.provide(compilerLayer)))((it) => {
+	it.effect('uses an injected precompiled module in a runtime without byte compilation', () =>
+		Effect.gen(function* () {
 			const host = yield* WasmHost;
 			const command = yield* host.command('precompiled-child', new Uint8Array([0]));
-			const result = Effect.runSync(
-				command.run({ stdin: new Uint8Array(), preopens: [], kclPlugin: () => '{}' })
-			);
+			const result = yield* command.run({
+				stdin: new Uint8Array(),
+				preopens: [],
+				kclPlugin: () => '{}'
+			});
 			expect(result.exitCode).toBe(0);
-		}).pipe(
-			Effect.provide(JsWasmHost),
-			Effect.provideService(JsWasmCompiler, (name) =>
-				Effect.sync(() => {
-					expect(name).toBe('precompiled-child');
-					return module;
-				})
-			)
-		);
-	})
-);
+		})
+	);
+});

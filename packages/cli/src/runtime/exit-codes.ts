@@ -22,9 +22,12 @@ export const ExitCodes = {
 } satisfies Record<string, ExitCode>;
 
 /** A run that ends with a non-zero exit code; its output is already written. */
-export class ExitStatus extends Schema.TaggedError<ExitStatus>()('ExitStatus', {
-	code: Schema.Int
-}) {
+export class ExitStatus extends Schema.TaggedError<ExitStatus, { readonly brand: unique symbol }>()(
+	'ExitStatus',
+	{
+		code: Schema.Int
+	}
+) {
 	override get [Runtime.errorExitCode]() {
 		return this.code;
 	}

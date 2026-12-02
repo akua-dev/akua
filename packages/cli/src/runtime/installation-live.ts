@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Layer, Option, Path, PlatformError, Schema, Stream } from 'effect';
+import { Effect, FileSystem, Layer, Path, PlatformError, Schema, Stream } from 'effect';
 import { Digest, SecureRandom } from 'effect/crypto';
 import { constant as discardError } from 'effect/Function';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -192,7 +192,7 @@ export const InstallationLive = (host: {
 					fs.readFileString(file).pipe(
 						Effect.map(decodeUpdateCheck),
 						// A missing or damaged check only means the next run checks again.
-						Effect.catch(discardError(Effect.succeed(Option.none())))
+						Effect.catch(discardError(Effect.succeedNone))
 					),
 				saveUpdateCheck
 			});

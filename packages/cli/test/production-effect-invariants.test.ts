@@ -1,4 +1,4 @@
-import { expect, it, test } from '@effect/vitest';
+import { expect, layer, test } from '@effect/vitest';
 import { sourceFiles } from './fs-test';
 import { BunServices } from '@effect/platform-bun';
 import { Effect, FileSystem } from 'effect';
@@ -36,249 +36,250 @@ const forbiddenPatterns: readonly ForbiddenPattern[] = [
 	{ rule: 'Effect.runPromise', pattern: /\bEffect\.runPromise\b/ }
 ];
 
-it.effect('production TypeScript is Effect-only and assertion-free', () =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
-		const files = (yield* Effect.all(['src', 'scripts'].map(sourceFiles))).flat();
-		const contents = new Map(
-			yield* Effect.forEach(files, (file) =>
-				fs.readFileString(file).pipe(Effect.map((text): [string, string] => [file, text]))
-			)
-		);
-		const violations = files.flatMap((file) =>
-			inspectProductionFile(file, contents.get(file) ?? '')
-		);
-
-		expect(violations).toEqual([]);
-	}).pipe(Effect.provide(BunServices.layer))
-);
-
-it.effect('production host I/O is isolated to live services and executable terminals', () =>
-	Effect.gen(function* () {
-		const files = (yield* Effect.all(['src', 'scripts'].map(sourceFiles))).flat();
-
-		const program = ts.createProgram(files, {});
-		const checker = program.getTypeChecker();
-		const violations = files.flatMap((file) => inspectHostIo(file, program, checker));
-
-		expect(violations).toEqual([]);
-	}).pipe(Effect.provide(BunServices.layer))
-);
-
-it.effect('production runtime handoffs stay inside import.meta.main terminal guards', () =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
-		const files = (yield* Effect.all(['src', 'scripts'].map(sourceFiles))).flat();
-		const contents = new Map(
-			yield* Effect.forEach(files, (file) =>
-				fs.readFileString(file).pipe(Effect.map((text): [string, string] => [file, text]))
-			)
-		);
-		const violations = files.flatMap((file) => {
-			const source = contents.get(file) ?? '';
-			return inspectRuntimeHandoffs(
-				file,
-				ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
+layer(BunServices.layer)('source invariants', (it) => {
+	it.effect('production TypeScript is Effect-only and assertion-free', () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const files = (yield* Effect.forEach(['src', 'scripts'], sourceFiles)).flat();
+			const contents = new Map(
+				yield* Effect.forEach(files, (file) =>
+					fs.readFileString(file).pipe(Effect.map((text): [string, string] => [file, text]))
+				)
 			);
-		});
+			const violations = files.flatMap((file) =>
+				inspectProductionFile(file, contents.get(file) ?? '')
+			);
 
-		expect(violations).toEqual([]);
-	}).pipe(Effect.provide(BunServices.layer))
-);
-
-test('runtime handoff inspection rejects Runtime.makeRunMain outside its terminal guard', () => {
-	const source = ts.createSourceFile(
-		'src/bin/akua.ts',
-		'import { Runtime } from "effect";\nRuntime.makeRunMain(() => {});',
-		ts.ScriptTarget.Latest,
-		true
+			expect(violations).toEqual([]);
+		})
 	);
 
-	expect(inspectRuntimeHandoffs('src/bin/akua.ts', source)).toEqual([
-		{
-			file: 'src/bin/akua.ts',
-			rule: 'Runtime.makeRunMain outside import.meta.main'
-		}
-	]);
-});
+	it.effect('production host I/O is isolated to live services and executable terminals', () =>
+		Effect.gen(function* () {
+			const files = (yield* Effect.forEach(['src', 'scripts'], sourceFiles)).flat();
 
-test('runtime handoff inspection recognizes aliased and destructured makeRunMain calls', () => {
-	const aliased = ts.createSourceFile(
-		'src/bin/akua.ts',
-		'import { Runtime as RuntimeAlias } from "effect";\nRuntimeAlias.makeRunMain(() => {});',
-		ts.ScriptTarget.Latest,
-		true
-	);
-	const destructured = ts.createSourceFile(
-		'src/bin/akua.ts',
-		'import { Runtime } from "effect";\nconst { makeRunMain } = Runtime;\nmakeRunMain(() => {});',
-		ts.ScriptTarget.Latest,
-		true
-	);
-	const destructuredAlias = ts.createSourceFile(
-		'src/bin/akua.ts',
-		'import { Runtime } from "effect";\nconst { makeRunMain: runMain } = Runtime;\nrunMain(() => {});',
-		ts.ScriptTarget.Latest,
-		true
+			const program = ts.createProgram(files, {});
+			const checker = program.getTypeChecker();
+			const violations = files.flatMap((file) => inspectHostIo(file, program, checker));
+
+			expect(violations).toEqual([]);
+		})
 	);
 
-	expect(inspectRuntimeHandoffs('src/bin/akua.ts', aliased)).toEqual([
-		{
-			file: 'src/bin/akua.ts',
-			rule: 'Runtime.makeRunMain outside import.meta.main'
-		}
-	]);
-	expect(inspectRuntimeHandoffs('src/bin/akua.ts', destructured)).toEqual([
-		{
-			file: 'src/bin/akua.ts',
-			rule: 'Runtime.makeRunMain outside import.meta.main'
-		}
-	]);
-	expect(inspectRuntimeHandoffs('src/bin/akua.ts', destructuredAlias)).toEqual([
-		{
-			file: 'src/bin/akua.ts',
-			rule: 'Runtime.makeRunMain outside import.meta.main'
-		}
-	]);
-});
-
-test('host I/O inspection rejects host APIs in non-live service definitions', () => {
-	const source = [
-		'import { readFile } from "node:fs/promises";',
-		'readFile("config.json");',
-		'export const HttpLive = undefined;',
-		'export const BrowserLive = undefined;',
-		'export const ProcessLive = undefined;',
-		'export const ConsoleLive = undefined;',
-		'export const SecureConfigLive = undefined;',
-		'export const ClockLive = undefined;'
-	].join('\n');
-
-	expect(inspectSyntheticHostIo('src/runtime/services.ts', source)).toEqual([
-		{
-			file: 'src/runtime/services.ts',
-			rule: 'host I/O outside a typed live service'
-		}
-	]);
-});
-
-test('runtime handoff inspection follows Runtime aliases and function-local destructures', () => {
-	const runtimeAlias = ts.createSourceFile(
-		'src/bin/akua.ts',
-		'import { Runtime } from "effect";\nconst R = Runtime;\nR.makeRunMain(() => {});',
-		ts.ScriptTarget.Latest,
-		true
-	);
-	const localDestructure = ts.createSourceFile(
-		'src/bin/akua.ts',
-		'import { Runtime } from "effect";\nfunction start() { const { makeRunMain } = Runtime; makeRunMain(() => {}); }',
-		ts.ScriptTarget.Latest,
-		true
-	);
-
-	expect(inspectRuntimeHandoffs('src/bin/akua.ts', runtimeAlias)).toEqual([
-		{
-			file: 'src/bin/akua.ts',
-			rule: 'Runtime.makeRunMain outside import.meta.main'
-		}
-	]);
-	expect(inspectRuntimeHandoffs('src/bin/akua.ts', localDestructure)).toEqual([
-		{
-			file: 'src/bin/akua.ts',
-			rule: 'Runtime.makeRunMain outside import.meta.main'
-		}
-	]);
-});
-
-test('runtime handoff inspection requires makeRunMain in the terminal guard body', () => {
-	const source = ts.createSourceFile(
-		'src/bin/akua.ts',
-		'import { Runtime } from "effect";\nif (import.meta.main) {\n  function start() { Runtime.makeRunMain(() => {}); }\n  start();\n}',
-		ts.ScriptTarget.Latest,
-		true
-	);
-
-	expect(inspectRuntimeHandoffs('src/bin/akua.ts', source)).toEqual([
-		{
-			file: 'src/bin/akua.ts',
-			rule: 'Runtime.makeRunMain outside import.meta.main'
-		}
-	]);
-});
-
-test('runtime handoff inspection requires a block-bodied import.meta.main guard', () => {
-	const source = ts.createSourceFile(
-		'src/bin/akua.ts',
-		'import { Runtime } from "effect";\nif (import.meta.main) Runtime.makeRunMain(() => {});',
-		ts.ScriptTarget.Latest,
-		true
-	);
-
-	expect(inspectRuntimeHandoffs('src/bin/akua.ts', source)).toEqual([
-		{
-			file: 'src/bin/akua.ts',
-			rule: 'Runtime.makeRunMain outside import.meta.main'
-		}
-	]);
-});
-
-it.effect('test files import vitest primitives only through @effect/vitest', () =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
-		const files = (yield* Effect.all(['test'].map(sourceFiles))).flat();
-		const contents = new Map(
-			yield* Effect.forEach(files, (file) =>
-				fs.readFileString(file).pipe(Effect.map((text): [string, string] => [file, text]))
-			)
-		);
-		const violations = files.flatMap((file) => {
-			const source = contents.get(file) ?? '';
-			const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
-			const found: Violation[] = [];
-			visit(sourceFile, (node) => {
-				if (
-					ts.isImportDeclaration(node) &&
-					ts.isStringLiteral(node.moduleSpecifier) &&
-					node.moduleSpecifier.text === 'vitest'
-				) {
-					found.push({
-						file,
-						rule: 'import from "vitest" instead of "@effect/vitest"'
-					});
-				}
+	it.effect('production runtime handoffs stay inside import.meta.main terminal guards', () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const files = (yield* Effect.forEach(['src', 'scripts'], sourceFiles)).flat();
+			const contents = new Map(
+				yield* Effect.forEach(files, (file) =>
+					fs.readFileString(file).pipe(Effect.map((text): [string, string] => [file, text]))
+				)
+			);
+			const violations = files.flatMap((file) => {
+				const source = contents.get(file) ?? '';
+				return inspectRuntimeHandoffs(
+					file,
+					ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
+				);
 			});
-			return found;
-		});
 
-		expect(violations).toEqual([]);
-	}).pipe(Effect.provide(BunServices.layer))
-);
+			expect(violations).toEqual([]);
+		})
+	);
 
-it.effect('test files never monkey-patch globalThis.fetch', () =>
-	Effect.gen(function* () {
-		const fs = yield* FileSystem.FileSystem;
-		const files = (yield* Effect.all(['test'].map(sourceFiles))).flat();
-		const contents = new Map(
-			yield* Effect.forEach(files, (file) =>
-				fs.readFileString(file).pipe(Effect.map((text): [string, string] => [file, text]))
-			)
+	test('runtime handoff inspection rejects Runtime.makeRunMain outside its terminal guard', () => {
+		const source = ts.createSourceFile(
+			'src/bin/akua.ts',
+			'import { Runtime } from "effect";\nRuntime.makeRunMain(() => {});',
+			ts.ScriptTarget.Latest,
+			true
 		);
-		const violations = files.flatMap((file) => {
-			const source = contents.get(file) ?? '';
-			return /globalThis\.fetch\s*=/.test(source)
-				? [
-						{
+
+		expect(inspectRuntimeHandoffs('src/bin/akua.ts', source)).toEqual([
+			{
+				file: 'src/bin/akua.ts',
+				rule: 'Runtime.makeRunMain outside import.meta.main'
+			}
+		]);
+	});
+
+	test('runtime handoff inspection recognizes aliased and destructured makeRunMain calls', () => {
+		const aliased = ts.createSourceFile(
+			'src/bin/akua.ts',
+			'import { Runtime as RuntimeAlias } from "effect";\nRuntimeAlias.makeRunMain(() => {});',
+			ts.ScriptTarget.Latest,
+			true
+		);
+		const destructured = ts.createSourceFile(
+			'src/bin/akua.ts',
+			'import { Runtime } from "effect";\nconst { makeRunMain } = Runtime;\nmakeRunMain(() => {});',
+			ts.ScriptTarget.Latest,
+			true
+		);
+		const destructuredAlias = ts.createSourceFile(
+			'src/bin/akua.ts',
+			'import { Runtime } from "effect";\nconst { makeRunMain: runMain } = Runtime;\nrunMain(() => {});',
+			ts.ScriptTarget.Latest,
+			true
+		);
+
+		expect(inspectRuntimeHandoffs('src/bin/akua.ts', aliased)).toEqual([
+			{
+				file: 'src/bin/akua.ts',
+				rule: 'Runtime.makeRunMain outside import.meta.main'
+			}
+		]);
+		expect(inspectRuntimeHandoffs('src/bin/akua.ts', destructured)).toEqual([
+			{
+				file: 'src/bin/akua.ts',
+				rule: 'Runtime.makeRunMain outside import.meta.main'
+			}
+		]);
+		expect(inspectRuntimeHandoffs('src/bin/akua.ts', destructuredAlias)).toEqual([
+			{
+				file: 'src/bin/akua.ts',
+				rule: 'Runtime.makeRunMain outside import.meta.main'
+			}
+		]);
+	});
+
+	test('host I/O inspection rejects host APIs in non-live service definitions', () => {
+		const source = [
+			'import { readFile } from "node:fs/promises";',
+			'readFile("config.json");',
+			'export const HttpLive = undefined;',
+			'export const BrowserLive = undefined;',
+			'export const ProcessLive = undefined;',
+			'export const ConsoleLive = undefined;',
+			'export const SecureConfigLive = undefined;',
+			'export const ClockLive = undefined;'
+		].join('\n');
+
+		expect(inspectSyntheticHostIo('src/runtime/services.ts', source)).toEqual([
+			{
+				file: 'src/runtime/services.ts',
+				rule: 'host I/O outside a typed live service'
+			}
+		]);
+	});
+
+	test('runtime handoff inspection follows Runtime aliases and function-local destructures', () => {
+		const runtimeAlias = ts.createSourceFile(
+			'src/bin/akua.ts',
+			'import { Runtime } from "effect";\nconst R = Runtime;\nR.makeRunMain(() => {});',
+			ts.ScriptTarget.Latest,
+			true
+		);
+		const localDestructure = ts.createSourceFile(
+			'src/bin/akua.ts',
+			'import { Runtime } from "effect";\nfunction start() { const { makeRunMain } = Runtime; makeRunMain(() => {}); }',
+			ts.ScriptTarget.Latest,
+			true
+		);
+
+		expect(inspectRuntimeHandoffs('src/bin/akua.ts', runtimeAlias)).toEqual([
+			{
+				file: 'src/bin/akua.ts',
+				rule: 'Runtime.makeRunMain outside import.meta.main'
+			}
+		]);
+		expect(inspectRuntimeHandoffs('src/bin/akua.ts', localDestructure)).toEqual([
+			{
+				file: 'src/bin/akua.ts',
+				rule: 'Runtime.makeRunMain outside import.meta.main'
+			}
+		]);
+	});
+
+	test('runtime handoff inspection requires makeRunMain in the terminal guard body', () => {
+		const source = ts.createSourceFile(
+			'src/bin/akua.ts',
+			'import { Runtime } from "effect";\nif (import.meta.main) {\n  function start() { Runtime.makeRunMain(() => {}); }\n  start();\n}',
+			ts.ScriptTarget.Latest,
+			true
+		);
+
+		expect(inspectRuntimeHandoffs('src/bin/akua.ts', source)).toEqual([
+			{
+				file: 'src/bin/akua.ts',
+				rule: 'Runtime.makeRunMain outside import.meta.main'
+			}
+		]);
+	});
+
+	test('runtime handoff inspection requires a block-bodied import.meta.main guard', () => {
+		const source = ts.createSourceFile(
+			'src/bin/akua.ts',
+			'import { Runtime } from "effect";\nif (import.meta.main) Runtime.makeRunMain(() => {});',
+			ts.ScriptTarget.Latest,
+			true
+		);
+
+		expect(inspectRuntimeHandoffs('src/bin/akua.ts', source)).toEqual([
+			{
+				file: 'src/bin/akua.ts',
+				rule: 'Runtime.makeRunMain outside import.meta.main'
+			}
+		]);
+	});
+
+	it.effect('test files import vitest primitives only through @effect/vitest', () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const files = yield* sourceFiles('test');
+			const contents = new Map(
+				yield* Effect.forEach(files, (file) =>
+					fs.readFileString(file).pipe(Effect.map((text): [string, string] => [file, text]))
+				)
+			);
+			const violations = files.flatMap((file) => {
+				const source = contents.get(file) ?? '';
+				const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+				const found: Violation[] = [];
+				visit(sourceFile, (node) => {
+					if (
+						ts.isImportDeclaration(node) &&
+						ts.isStringLiteral(node.moduleSpecifier) &&
+						node.moduleSpecifier.text === 'vitest'
+					) {
+						found.push({
 							file,
-							rule: 'globalThis.fetch assignment; use FetchHttpClient.Fetch or a service test layer instead'
-						}
-					]
-				: [];
-		});
+							rule: 'import from "vitest" instead of "@effect/vitest"'
+						});
+					}
+				});
+				return found;
+			});
 
-		expect(violations).toEqual([]);
-	}).pipe(Effect.provide(BunServices.layer))
-);
+			expect(violations).toEqual([]);
+		})
+	);
 
+	it.effect('test files never monkey-patch globalThis.fetch', () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const files = yield* sourceFiles('test');
+			const contents = new Map(
+				yield* Effect.forEach(files, (file) =>
+					fs.readFileString(file).pipe(Effect.map((text): [string, string] => [file, text]))
+				)
+			);
+			const violations = files.flatMap((file) => {
+				const source = contents.get(file) ?? '';
+				return /globalThis\.fetch\s*=/.test(source)
+					? [
+							{
+								file,
+								rule: 'globalThis.fetch assignment; use FetchHttpClient.Fetch or a service test layer instead'
+							}
+						]
+					: [];
+			});
+
+			expect(violations).toEqual([]);
+		})
+	);
+});
 function inspectProductionFile(file: string, source: string): Violation[] {
 	const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
 	const violations = lexicalViolations(file, source);

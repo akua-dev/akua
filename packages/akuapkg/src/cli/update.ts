@@ -53,14 +53,14 @@ export const update = (context: VerbContext) =>
     "update",
     {
       ...universal,
-      workspace: Flag.String("workspace").pipe(Flag.withDefault("."), Flag.withDescription("Workspace root")),
+      dir: Flag.String("dir").pipe(Flag.withDefault("."), Flag.withDescription("Package directory containing akua.toml")),
       dep: Flag.String("dep").pipe(Flag.optional, Flag.withDescription("Only update this dependency's entry"))
     },
     verb(
       "akuapkg.update",
       writes,
       Effect.fnUntraced(function*(flags, mode) {
-        const manifest = yield* loadManifestForLock(flags.workspace)
+        const manifest = yield* loadManifestForLock(flags.dir)
         if (Option.isSome(flags.dep) && manifest.dependencies?.[flags.dep.value] === undefined) {
           return yield* fail(
             "E_ADD_INVALID_DEP",
@@ -68,8 +68,8 @@ export const update = (context: VerbContext) =>
             ExitCode.userError
           )
         }
-        const prior = yield* priorLock(flags.workspace)
-        const resolved = (yield* resolveForLock(flags.workspace, "none", context.fetchers)).dependencies
+        const prior = yield* priorLock(flags.dir)
+        const resolved = (yield* resolveForLock(flags.dir, "none", context.fetchers)).dependencies
         const selected = Option.match(flags.dep, {
           onNone: () => resolved,
           onSome: (name) => resolved.filter((dependency) => dependency.name === name)
@@ -91,9 +91,9 @@ export const update = (context: VerbContext) =>
           }
         }
         const generation = yield* generateCrds(selected)
-        yield* saveLock(flags.workspace, mergeIntoLock(prior, lockUpdates(selected, generation)), context.name)
+        yield* saveLock(flags.dir, mergeIntoLock(prior, lockUpdates(selected, generation)), context.name)
         // `--dep` leaves the other entries pinned as they were, and so their schemas.
-        yield* syncGeneratedCrds(flags.workspace, generation, Option.isNone(flags.dep))
+        yield* syncGeneratedCrds(flags.dir, generation, Option.isNone(flags.dep))
         const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
         const output = {
           updated: updated.toSorted((a, b) => byName(a.name, b.name)),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
-import { ConfigProvider, Effect, Fiber, Layer, Option } from 'effect';
+import { ConfigProvider, Effect, Function, Fiber, Layer, Option } from 'effect';
 import { TestClock } from 'effect/testing';
 
 import { login } from '../src/cli/auth';
@@ -18,23 +18,25 @@ import {
 	SecureConfig,
 	SecureConfigFailure
 } from '../src/runtime/services';
-import type { RenderEnvelope } from '../src/runtime/render';
 
 const loginWithBrowser = (noBrowser: boolean) =>
 	login({ token: Option.none(), noBrowser }).pipe(
-		Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ HOME: '/test-home' })))
+		Effect.provideService(
+			ConfigProvider.ConfigProvider,
+			ConfigProvider.fromEnvRecord({ HOME: '/test-home' })
+		)
 	);
 
 const memoryConfig = (saved: Array<{ path: string; token: string }> = []) =>
 	Layer.succeed(SecureConfig, {
-		readToken: () => Effect.succeed(undefined),
+		readToken: () => Effect.sync(Function.constUndefined),
 		saveToken: (path, token) =>
 			Effect.sync(() => {
 				saved.push({ path, token });
 				return false;
 			}),
 		removeToken: () => Effect.succeed(false),
-		readWorkspace: () => Effect.succeed(undefined),
+		readWorkspace: () => Effect.sync(Function.constUndefined),
 		saveWorkspace: () => Effect.void,
 		removeWorkspace: () => Effect.succeed(false)
 	});
@@ -90,7 +92,7 @@ describe('Effect auth command', () => {
 				return yield* Fiber.join(fiber);
 			});
 
-			const envelope = yield* Effect.provide(program, services) as Effect.Effect<RenderEnvelope>;
+			const envelope = yield* program.pipe(Effect.provideContext(yield* Layer.build(services)));
 
 			expect(requests).toEqual([
 				{
@@ -160,9 +162,8 @@ describe('Effect auth command', () => {
 						TestClock.layer()
 					);
 
-					const exitCode = yield* Effect.provide(
-						runCli(loginWithBrowser(true), { mode: 'json' }),
-						services
+					const exitCode = yield* runCli(loginWithBrowser(true), { mode: 'json' }).pipe(
+						Effect.provideContext(yield* Layer.build(services))
 					);
 					return { exitCode, payload: JSON.parse(stdout.join('')) };
 				});
@@ -190,15 +191,16 @@ describe('Effect auth command', () => {
 			) =>
 				Effect.gen(function* () {
 					const stdout: string[] = [];
-					const exitCode = yield* Effect.provide(
+					const exitCode = yield* Effect.provideService(
 						runCli(Effect.fail(failure), { mode: 'json' }),
-						Layer.succeed(Console, {
+						Console,
+						{
 							stdoutIsTTY: false,
 							stdinIsTTY: false,
 							writeStderr: () => Effect.void,
 							writeStdoutBytes: () => Effect.void,
 							writeStdout: (value) => Effect.sync(() => stdout.push(value))
-						})
+						}
 					);
 					return { exitCode, payload: JSON.parse(stdout.join('')) };
 				});

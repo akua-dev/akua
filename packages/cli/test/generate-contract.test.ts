@@ -1,5 +1,5 @@
 import { BunServices } from '@effect/platform-bun';
-import { describe, expect, it } from '@effect/vitest';
+import { expect, layer } from '@effect/vitest';
 import { Effect, FileSystem, Layer, Schema } from 'effect';
 
 import {
@@ -8,7 +8,7 @@ import {
 	generateContract,
 	OpenApiDocument
 } from '../scripts/generate-contract';
-import { ScriptLive } from '../scripts/runtime/services-live';
+import { ScriptLayer } from '../scripts/runtime/services-live';
 
 /** Decodes like the generator does, then builds the contract. */
 const contractOf = (spec: unknown) =>
@@ -87,7 +87,7 @@ const document = {
 	}
 };
 
-describe('generated API contract', () => {
+layer(ScriptLayer.pipe(Layer.provideMerge(BunServices.layer)))('generated API contract', (it) => {
 	it.effect('keeps public operations, sorted, with path parameters first in template order', () =>
 		Effect.gen(function* () {
 			const contract = yield* contractOf(document);
@@ -301,10 +301,6 @@ describe('generated API contract', () => {
 			const fs = yield* FileSystem.FileSystem;
 			const generated = yield* generateContract();
 			expect(generated).toBe(yield* fs.readFileString(CONTRACT_OUTPUT_PATH));
-		}).pipe(
-			Effect.provide(
-				Layer.mergeAll(ScriptLive, BunServices.layer).pipe(Layer.provide(BunServices.layer))
-			)
-		)
+		})
 	);
 });

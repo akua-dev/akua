@@ -21,7 +21,8 @@ export const contract: ApiContract = {
 		},
 		{
 			"name": "feedback",
-			"title": "Feedback"
+			"title": "Feedback",
+			"description": "Hit a limit, an error, or something confusing? Send feedback right away: akua feedback create --message \"<what happened>\". It goes straight to the Akua team."
 		},
 		{
 			"name": "installs",
@@ -971,6 +972,17 @@ export const contract: ApiContract = {
 				"header:idempotency-key",
 				"header:if-match:2",
 				"query:force:2"
+			]
+		},
+		{
+			"id": "clusters.generateAccessToken",
+			"method": "POST",
+			"path": "/clusters/{id}:generateAccessToken",
+			"summary": "Generate a Kubernetes access token",
+			"auth": true,
+			"parameters": [
+				"path:id:13",
+				"header:akua-context"
 			]
 		},
 		{
@@ -2943,6 +2955,22 @@ export const contract: ApiContract = {
 			]
 		},
 		{
+			"id": "workspaces.testIamPermissions",
+			"method": "POST",
+			"path": "/workspaces/{id}:testIamPermissions",
+			"summary": "Test Workspace permissions",
+			"auth": true,
+			"parameters": [
+				"path:id:5"
+			],
+			"body": {
+				"required": true,
+				"schema": {
+					"$ref": "#/$defs/TestIamPermissionsRequest"
+				}
+			}
+		},
+		{
 			"id": "workspaces.updateBillingInfo",
 			"method": "PUT",
 			"path": "/workspaces/{id}/billing_info",
@@ -3134,6 +3162,14 @@ export const contract: ApiContract = {
 							"type": "string",
 							"minLength": 3,
 							"maxLength": 54
+						},
+						"node_pools": {
+							"type": "array",
+							"items": {
+								"$ref": "#/$defs/InitialNodePool"
+							},
+							"maxItems": 1,
+							"description": "Node pools created with the Cluster, one at launch. Each takes the fields of the node pool create (`machine_type`, `node_count` from 1, `locations`, `image`, `labels`) and its `id`, and stays an ordinary node pool at `/v1/clusters/{id}/node_pools/{id}` that you resize or delete as any other. The Operation succeeds once the Cluster and every one of these pools is ready. Without `node_pools` the Cluster has no servers."
 						}
 					},
 					"required": [
@@ -3271,9 +3307,47 @@ export const contract: ApiContract = {
 			"properties": {
 				"message": {
 					"type": "string",
-					"description": "What happened, or what you would like to see. The Akua team reads it in a private channel together with your user ID, the email of your account and the `User-Agent` of the client you sent it with (for the Akua CLI: its version, your operating system and architecture).",
+					"description": "What happened, or what you would like to see, up to 1048576 characters: a whole log or error output fits. The Akua team reads it in a private channel together with your user ID, the email of your account and the `User-Agent` of the client you sent it with (for the Akua CLI: its version, your operating system and architecture). A long message shows its beginning in the channel and arrives complete as an attached file.",
 					"minLength": 1,
-					"maxLength": 1500
+					"maxLength": 1048576
+				},
+				"agent": {
+					"type": "string",
+					"description": "The coding agent or client that wrote the feedback: a name and an optional version, such as `claude-code/2.1.4`. The `User-Agent` is recorded separately as `client`.",
+					"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,39}(?:\\/[A-Za-z0-9.+_-]{1,30})?$"
+				},
+				"surface": {
+					"$ref": "#/$defs/FeedbackSurface"
+				},
+				"session_started_at": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 9007199254740991,
+					"description": "When the session the feedback is about started (Unix seconds), for example the first Akua command of a quickstart."
+				},
+				"session_ended_at": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 9007199254740991,
+					"description": "When that session ended or the feedback was written (Unix seconds); not before `session_started_at`."
+				},
+				"steps": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/FeedbackStep"
+					},
+					"maxItems": 20,
+					"description": "The steps of the session in the order they happened, at most 20."
+				},
+				"blockers": {
+					"type": "array",
+					"items": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 120
+					},
+					"maxItems": 8,
+					"description": "What stood in the way or needed a workaround, also outside Akua, at most 8. No secrets, tokens or personal data."
 				}
 			},
 			"required": [
@@ -3320,7 +3394,7 @@ export const contract: ApiContract = {
 			"type": "object",
 			"properties": {
 				"machine_type": {
-					"$ref": "#/$defs/MachineType_1"
+					"$ref": "#/$defs/MachineType"
 				},
 				"node_count": {
 					"type": "integer",
@@ -3338,7 +3412,7 @@ export const contract: ApiContract = {
 					"description": "Where the pool places its Machines in the Cluster’s Region; empty lets Akua choose. One location at launch."
 				},
 				"image": {
-					"$ref": "#/$defs/NodeImage_1"
+					"$ref": "#/$defs/NodeImage"
 				},
 				"labels": {
 					"$ref": "#/$defs/NodeLabels"
@@ -3862,6 +3936,64 @@ export const contract: ApiContract = {
 			},
 			"additionalProperties": false
 		},
+		"FeedbackStep": {
+			"type": "object",
+			"properties": {
+				"what": {
+					"type": "string",
+					"description": "What the step did, in a few words.",
+					"minLength": 1,
+					"maxLength": 80
+				},
+				"command": {
+					"type": "string",
+					"description": "The command or tool call the step ran, without secrets, tokens or personal data.",
+					"minLength": 1,
+					"maxLength": 80
+				},
+				"started_at": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 9007199254740991,
+					"description": "When the step started (Unix seconds)."
+				},
+				"duration_ms": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 9007199254740991,
+					"description": "How long the step took, in milliseconds."
+				},
+				"outcome": {
+					"$ref": "#/$defs/FeedbackStepOutcome"
+				}
+			},
+			"required": [
+				"what",
+				"outcome"
+			],
+			"additionalProperties": false
+		},
+		"FeedbackStepOutcome": {
+			"type": "string",
+			"enum": [
+				"succeeded",
+				"failed",
+				"worked_around",
+				"skipped"
+			],
+			"description": "How the step ended: `succeeded`, `failed`, `worked_around` (it needed a workaround; say which in `blockers`) or `skipped`."
+		},
+		"FeedbackSurface": {
+			"type": "string",
+			"enum": [
+				"cli",
+				"cli-agent",
+				"mcp",
+				"plugin",
+				"dashboard"
+			],
+			"description": "Where the feedback was written: `cli` a person in a terminal, `cli-agent` a coding agent running the Akua CLI, `mcp` a client of the Akua MCP server, `plugin` the Akua agent plugin, `dashboard` the web dashboard."
+		},
 		"ForkSandboxBody": {
 			"type": "object",
 			"properties": {
@@ -3877,6 +4009,44 @@ export const contract: ApiContract = {
 			},
 			"required": [
 				"name"
+			],
+			"additionalProperties": false
+		},
+		"InitialNodePool": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"$ref": "#/$defs/NodePoolId"
+				},
+				"machine_type": {
+					"$ref": "#/$defs/MachineType"
+				},
+				"node_count": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 10,
+					"description": "Number of nodes the pool keeps, 1 to 10 at launch."
+				},
+				"locations": {
+					"type": "array",
+					"items": {
+						"type": "string",
+						"pattern": "^[a-z][a-z0-9-]{1,31}$"
+					},
+					"maxItems": 1,
+					"description": "Where the pool places its Machines in the Cluster’s Region; empty lets Akua choose. One location at launch."
+				},
+				"image": {
+					"$ref": "#/$defs/NodeImage"
+				},
+				"labels": {
+					"$ref": "#/$defs/NodeLabels"
+				}
+			},
+			"required": [
+				"id",
+				"machine_type",
+				"node_count"
 			],
 			"additionalProperties": false
 		},
@@ -4026,7 +4196,7 @@ export const contract: ApiContract = {
 			],
 			"additionalProperties": false
 		},
-		"MachineType_1": {
+		"MachineType": {
 			"type": "string",
 			"pattern": "^[a-z][a-z0-9-]{0,31}$",
 			"description": "Server type Akua orders for each node, in the Cluster’s Region. The free trial covers one `cx23`."
@@ -4085,7 +4255,7 @@ export const contract: ApiContract = {
 			],
 			"additionalProperties": false
 		},
-		"NodeImage_1": {
+		"NodeImage": {
 			"anyOf": [
 				{
 					"type": "string",

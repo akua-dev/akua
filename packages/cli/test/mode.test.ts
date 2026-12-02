@@ -112,7 +112,7 @@ interface ModeInput {
 /** `detectOutputMode` with `env` as the whole environment. */
 const detect = ({ env, ...input }: ModeInput) =>
 	detectOutputMode(input).pipe(
-		Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)))
+		Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord(env))
 	);
 
 function expectMode(input: ModeInput) {

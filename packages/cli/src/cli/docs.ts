@@ -66,7 +66,10 @@ const docsError = (url: string, reason: string, cause?: unknown) =>
 	);
 
 /** The docs server has no page at `url`; `akua docs <path>` searches instead. */
-class DocsPageMissing extends Schema.TaggedError<DocsPageMissing>()('DocsPageMissing', {
+class DocsPageMissing extends Schema.TaggedError<
+	DocsPageMissing,
+	{ readonly brand: unique symbol }
+>()('DocsPageMissing', {
 	url: Schema.String
 }) {}
 
@@ -124,7 +127,7 @@ const readPage = Effect.fn('docs.read')(function* (
 	AkuaCliError | UsageFailure | DocsPageMissing,
 	HttpClient.HttpClient | Invocation
 > {
-	const decoded = yield* Schema.decodeUnknownEffect(PagePath)(path.replace(/^\//, '')).pipe(
+	const decoded = yield* Schema.decodeEffect(PagePath)(path.replace(/^\//, '')).pipe(
 		Effect.mapError(
 			(cause) =>
 				new UsageFailure({
@@ -175,7 +178,7 @@ const searchResponse = Effect.fnUntraced(function* (response: {
 					)
 				)
 			: response.contentType === 'application/json'
-				? Schema.decodeUnknownEffect(Schema.fromJsonString(SearchResponse))(response.text)
+				? Schema.decodeEffect(Schema.fromJsonString(SearchResponse))(response.text)
 				: Effect.fail(invalid())
 	).pipe(Effect.mapError(invalid));
 	if (decoded.error !== undefined || decoded.result === undefined || decoded.result.isError) {

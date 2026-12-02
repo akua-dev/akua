@@ -1,5 +1,5 @@
 import { BunCrypto, BunServices } from '@effect/platform-bun';
-import { describe, expect, it } from '@effect/vitest';
+import { expect, layer } from '@effect/vitest';
 import { Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -17,7 +17,7 @@ const LATEST_TAG_PAGE = `https://github.com/akua-dev/akua/releases/tag/v${LATEST
 const DOWNLOAD = `https://github.com/akua-dev/akua/releases/download/v${LATEST}`;
 /** An ELF header, so the release executable check accepts the fixture as a Linux binary. */
 const ELF = [0x7f, 0x45, 0x4c, 0x46];
-const host = Layer.mergeAll(BunServices.layer, BunCrypto.layer);
+const hostLayer = Layer.mergeAll(BunServices.layer, BunCrypto.layer);
 
 const executableBytes = (marker: string) =>
 	new Uint8Array([...ELF, ...new TextEncoder().encode(marker)]);
@@ -85,14 +85,14 @@ const standaloneInstall = Effect.fn('standaloneInstall')(function* () {
 });
 
 const installation = (execPath: string) =>
-	InstallationLive({ execPath, platform: 'linux', arch: 'x64' }).pipe(Layer.provide(host));
+	InstallationLive({ execPath, platform: 'linux', arch: 'x64' }).pipe(Layer.provide(hostLayer));
 
 const readText = (file: string) =>
 	Effect.gen(function* () {
 		return new TextDecoder().decode(yield* (yield* FileSystem.FileSystem).readFile(file));
 	});
 
-describe('akua update --check', () => {
+layer(hostLayer)('akua update --check', (it) => {
 	it.effect('reports the installed and latest versions and changes nothing', () =>
 		Effect.gen(function* () {
 			const release = yield* releaseArchive('latest');
@@ -115,7 +115,7 @@ describe('akua update --check', () => {
 			});
 			expect(result.requests.map((request) => request.url.href)).toEqual([LATEST_RELEASE]);
 			expect(yield* readText(executable)).toContain('installed');
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 
 	it.effect('reports the versions in human and agent output', () =>
@@ -138,7 +138,7 @@ describe('akua update --check', () => {
 			expect(agent.exitCode).toBe(0);
 			expect(agent.stdout).toContain(`latest_version: ${LATEST}`);
 			expect(agent.stdout).toContain('update_available: true');
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 
 	it.effect('names the Homebrew command for a Homebrew install', () =>
@@ -156,11 +156,11 @@ describe('akua update --check', () => {
 				install_method: 'homebrew',
 				update_command: 'brew upgrade akua-dev/tap/akua'
 			});
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 });
 
-describe('akua update on a standalone binary', () => {
+layer(hostLayer)('akua update on a standalone binary', (it) => {
 	it.effect('replaces the executable with the verified latest release', () =>
 		Effect.gen(function* () {
 			const release = yield* releaseArchive('latest');
@@ -183,7 +183,7 @@ describe('akua update on a standalone binary', () => {
 			expect((yield* fs.stat(executable)).mode & 0o777).toBe(0o755);
 			// The staging directory beside the executable is gone.
 			expect(yield* fs.readDirectory(directory)).toEqual(['akua']);
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 
 	it.effect('leaves the executable unchanged when the archive does not match its SHA-256', () =>
@@ -205,7 +205,7 @@ describe('akua update on a standalone binary', () => {
 			expect(error.message).toContain('SHA-256');
 			expect(yield* readText(executable)).toContain('installed');
 			expect(yield* (yield* FileSystem.FileSystem).readDirectory(directory)).toEqual(['akua']);
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 
 	it.effect('leaves the executable unchanged when the archive holds no Linux executable', () =>
@@ -226,7 +226,7 @@ describe('akua update on a standalone binary', () => {
 			expect(yield* readText(executable)).toContain('installed');
 			// The staged archive and extraction are removed after the failed check.
 			expect(yield* (yield* FileSystem.FileSystem).readDirectory(directory)).toEqual(['akua']);
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 
 	it.effect('does nothing when the installed version is the latest', () =>
@@ -247,7 +247,7 @@ describe('akua update on a standalone binary', () => {
 			});
 			expect(result.requests.map((request) => request.url.href)).toEqual([LATEST_RELEASE]);
 			expect(yield* readText(executable)).toContain('installed');
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 });
 
@@ -258,7 +258,7 @@ const CliError = Schema.Struct({
 });
 const decodeCliError = Schema.decodeUnknownEffect(CliError);
 
-describe('akua update when GitHub cannot name the latest release', () => {
+layer(hostLayer)('akua update when GitHub cannot name the latest release', (it) => {
 	const failureOf = (
 		api: FakeApi,
 		install: typeof homebrewInstall | typeof standaloneInstall = standaloneInstall
@@ -291,7 +291,7 @@ describe('akua update when GitHub cannot name the latest release', () => {
 			expect(error.message).toContain('Try again in 60 seconds.');
 			expect(error.message).not.toContain('connection');
 			expect(error.next_steps.map((step) => step.command)).toContain(LATEST_RELEASE);
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 
 	it.effect('does not print an HTTP-date Retry-After as seconds', () =>
@@ -307,7 +307,7 @@ describe('akua update when GitHub cannot name the latest release', () => {
 			expect(error.code).toBe('AKUA_UPDATE_RATE_LIMITED');
 			expect(error.message).toContain('Try again later.');
 			expect(error.message).not.toContain('GMT');
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 
 	it.effect('names the HTTP status of any other GitHub failure', () =>
@@ -317,7 +317,7 @@ describe('akua update when GitHub cannot name the latest release', () => {
 			expect(error.code).toBe('AKUA_UPDATE_CHECK_FAILED');
 			expect(error.message).toContain('HTTP 503');
 			expect(error.message).not.toContain('connection');
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 
 	it.effect('blames the connection only when GitHub was not reached', () =>
@@ -327,7 +327,7 @@ describe('akua update when GitHub cannot name the latest release', () => {
 			expect(error.code).toBe('AKUA_UPDATE_NETWORK');
 			expect(error.message).toContain('Could not reach GitHub');
 			expect(error.message).toContain('connection');
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 
 	const unreadable: ReadonlyArray<readonly [string, FakeResponse]> = [
@@ -356,7 +356,7 @@ describe('akua update when GitHub cannot name the latest release', () => {
 
 			expect(error.code).toBe('AKUA_UPDATE_CHECK_FAILED');
 			expect(error.message).toContain('did not name a release');
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 
 	it.effect(
@@ -368,7 +368,7 @@ describe('akua update when GitHub cannot name the latest release', () => {
 				expect(error.next_steps.map((step) => step.command)).toContain(
 					'brew upgrade akua-dev/tap/akua'
 				);
-			}).pipe(Effect.scoped, Effect.provide(host))
+			})
 	);
 });
 
@@ -391,7 +391,7 @@ const homebrewInstall = Effect.fn('homebrewInstall')(function* () {
 	return { executable, calls };
 });
 
-describe('akua update on a Homebrew install', () => {
+layer(hostLayer)('akua update on a Homebrew install', (it) => {
 	it.effect('runs brew upgrade from the owning prefix and keeps stdout one JSON document', () =>
 		Effect.gen(function* () {
 			const release = yield* releaseArchive('latest');
@@ -411,11 +411,11 @@ describe('akua update on a Homebrew install', () => {
 			expect(yield* readText(calls)).toBe('upgrade akua-dev/tap/akua\n');
 			expect(result.stderr).toContain('==> Upgrading akua');
 			expect(yield* readText(executable)).toContain('installed');
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 });
 
-describe('akua update without a replaceable install', () => {
+layer(hostLayer)('akua update without a replaceable install', (it) => {
 	it.effect('prints the commands to run for a binary a system package manager owns', () =>
 		Effect.gen(function* () {
 			const release = yield* releaseArchive('latest');
@@ -435,7 +435,7 @@ describe('akua update without a replaceable install', () => {
 			);
 			// Refused before asking GitHub, so it also works offline.
 			expect(result.requests).toEqual([]);
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 
 	it.effect('refuses to replace a development build', () =>
@@ -449,11 +449,11 @@ describe('akua update without a replaceable install', () => {
 			expect(result.exitCode).toBe(1);
 			expect(JSON.parse(result.stdout).error.code).toBe('AKUA_UPDATE_UNAVAILABLE');
 			expect(result.requests).toEqual([]);
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 });
 
-describe('update notice', () => {
+layer(hostLayer)('update notice', (it) => {
 	it.effect('checks once, saves the result, and shows it on interactive runs', () =>
 		Effect.gen(function* () {
 			const release = yield* releaseArchive('latest');
@@ -482,7 +482,7 @@ describe('update notice', () => {
 			expect(JSON.parse(yield* readText(`${home}/.config/akua/update-check.json`))).toMatchObject({
 				latest_version: LATEST
 			});
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 
 	it.effect('waits for the next due check after a failed one', () =>
@@ -508,7 +508,7 @@ describe('update notice', () => {
 			// The failed check counts, so the next run does not ask GitHub again.
 			expect(online.requests).toEqual([]);
 			expect(online.stderr).not.toContain('Update available');
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 
 	const quiet: ReadonlyArray<{
@@ -537,6 +537,6 @@ describe('update notice', () => {
 			expect(result.exitCode).toBe(0);
 			expect(result.stderr).not.toContain('Update available');
 			expect(result.requests).toEqual([]);
-		}).pipe(Effect.scoped, Effect.provide(host))
+		})
 	);
 });

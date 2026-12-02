@@ -70,8 +70,8 @@ export function resourceCommands<Extension extends Command.Command.Any>(
 	});
 }
 
-function operationCommand(contract: ApiContract, operation: ApiOperation) {
-	const context = operationContext(contract, operation);
+export function operationInputCommand(context: OperationCommandContext) {
+	const { operation } = context;
 	const config = {
 		args: context.inputs.arguments.map((argument) =>
 			Argument.String(argument.name).pipe(
@@ -115,33 +115,37 @@ function operationCommand(contract: ApiContract, operation: ApiOperation) {
 				}
 			: {})
 	};
-	return Command.make(
-		context.action,
-		config,
-		Effect.fn(function* ({ args, flags, secretFiles, input, ...files }) {
-			const global = yield* akua;
-			yield* respond(
-				runOperation(
-					context,
-					{
-						args,
-						flags,
-						secretFiles,
-						input,
-						bodyFile: files.bodyFile ?? Option.none(),
-						outputFile: files.outputFile ?? Option.none()
-					},
-					global.workspace
-				)
-			);
-		})
-	).pipe(
+	return Command.make(context.action, config);
+}
+
+function operationCommand(contract: ApiContract, operation: ApiOperation) {
+	const context = operationContext(contract, operation);
+	return operationInputCommand(context).pipe(
+		Command.withHandler(
+			Effect.fn(function* ({ args, flags, secretFiles, input, ...files }) {
+				const global = yield* akua;
+				yield* respond(
+					runOperation(
+						context,
+						{
+							args,
+							flags,
+							secretFiles,
+							input,
+							bodyFile: files.bodyFile ?? Option.none(),
+							outputFile: files.outputFile ?? Option.none()
+						},
+						global.workspace
+					)
+				);
+			})
+		),
 		Command.withDescription(operation.summary),
 		Command.withExamples(commandExamples(context))
 	);
 }
 
-type ParsedFlag = Schema.Json | Redacted.Redacted<string>;
+type ParsedFlag = Schema.Json | Redacted.Redacted;
 
 function flagParameter(flag: InputFlag): Flag.Flag<Option.Option<ParsedFlag>> {
 	const description = [

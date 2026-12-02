@@ -119,19 +119,23 @@ const LatestReleaseLocation = Schema.String.check(
 const decodeLatestReleaseLocation = Schema.decodeUnknownEffect(LatestReleaseLocation);
 
 /** A GitHub request that did not return the expected release file. */
-class ReleaseDownloadFailure extends Schema.TaggedError<ReleaseDownloadFailure>()(
-	'ReleaseDownloadFailure',
-	{ message: Schema.String }
-) {}
+class ReleaseDownloadFailure extends Schema.TaggedError<
+	ReleaseDownloadFailure,
+	{ readonly brand: unique symbol }
+>()('ReleaseDownloadFailure', { message: Schema.String }) {}
 
 /**
  * Why the latest release could not be read: GitHub refused for its rate limit,
  * answered another status, answered something that names no release, or was
  * not reached at all.
  */
-class ReleaseCheckFailure extends Schema.TaggedError<ReleaseCheckFailure>()('ReleaseCheckFailure', {
+class ReleaseCheckFailure extends Schema.TaggedError<
+	ReleaseCheckFailure,
+	{ readonly brand: unique symbol }
+>()('ReleaseCheckFailure', {
 	reason: Schema.Literals(['rate_limited', 'http_status', 'unreadable', 'unreachable']),
-	message: Schema.String
+	message: Schema.String,
+	cause: Schema.optionalKey(Schema.Defect())
 }) {}
 
 const updateError = (
@@ -210,8 +214,8 @@ const download = Effect.fnUntraced(
 	Effect.provideService(FetchHttpClient.RequestInit, { credentials: 'omit' })
 );
 
-const checkFailure = (reason: ReleaseCheckFailure['reason'], message: string) =>
-	new ReleaseCheckFailure({ reason, message });
+const checkFailure = (reason: ReleaseCheckFailure['reason'], message: string, cause?: unknown) =>
+	new ReleaseCheckFailure({ reason, message, cause });
 
 /**
  * The version GitHub marks as the latest akua-dev/akua release, read from the
@@ -225,7 +229,8 @@ const latestVersion = Effect.gen(function* () {
 			Effect.mapError((cause) =>
 				checkFailure(
 					'unreachable',
-					`Could not reach GitHub to read the latest akua release (${cause.message}). Check your connection and try again.`
+					`Could not reach GitHub to read the latest akua release (${cause.message}). Check your connection and try again.`,
+					cause
 				)
 			)
 		);
@@ -244,10 +249,11 @@ const latestVersion = Effect.gen(function* () {
 		);
 	}
 	return yield* decodeLatestReleaseLocation(response.headers['location']).pipe(
-		Effect.mapError(() =>
+		Effect.mapError((cause) =>
 			checkFailure(
 				'unreadable',
-				`GitHub's answer (HTTP ${response.status}) did not name a release of ${RELEASE_REPOSITORY}. Try again later.`
+				`GitHub's answer (HTTP ${response.status}) did not name a release of ${RELEASE_REPOSITORY}. Try again later.`,
+				cause
 			)
 		)
 	);
