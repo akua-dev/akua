@@ -8,8 +8,7 @@ and fixes.
 ## Narrow it down
 
 ```sh
-akuapkg check                        # akua.toml, akua.lock and package.k parse and resolve
-akuapkg lint                         # KCL syntax and imports only
+akuapkg check                        # akua.toml, akua.lock, package.k syntax and imports, input contract
 akuapkg render --dry-run             # evaluate everything, write nothing
 akuapkg render --stdout              # print the manifests instead of writing files
 akuapkg render --json --debug        # add the resources before YAML normalization

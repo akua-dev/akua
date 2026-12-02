@@ -5,7 +5,7 @@ import { type CliFailure, ExitCode, fail, usageFailure } from "../contract"
 import { cacheRoot } from "../downloads"
 import { osMessage } from "../errors"
 import { comparePaths } from "../walk"
-import { verb } from "./report"
+import { verb, writes } from "./report"
 import { emit, universal } from "./universal"
 
 /**
@@ -118,6 +118,7 @@ const cacheList = () =>
     universal,
     verb(
       "akuapkg.cache.list",
+      "reads",
       Effect.fnUntraced(function*(_flags, mode) {
         const where = yield* roots
         const entries = [
@@ -164,6 +165,7 @@ const cacheClear = () =>
     },
     verb(
       "akuapkg.cache.clear",
+      writes,
       Effect.fnUntraced(function*(flags, mode) {
         const fs = yield* FileSystem.FileSystem
         const kinds: ReadonlyArray<"oci" | "git" | "helm" | "url"> = ["oci", "git", "helm", "url"]
@@ -205,6 +207,7 @@ const cachePath = () =>
     universal,
     verb(
       "akuapkg.cache.path",
+      "reads",
       Effect.fnUntraced(function*(_flags, mode) {
         const where = yield* roots
         yield* emit(mode, { action: "path", ...where }, () => rootLines(where).join("\n"))

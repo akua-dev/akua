@@ -29,7 +29,6 @@ _RELEASE_MANIFESTS = {
     "package.json": "//:package.json",
     "packages/akuapkg/package.json": "//packages/akuapkg:package.json",
     "packages/cli/package.json": "//packages/cli:package.json",
-    "plugins/akuapkg/plugin.json": "//plugins/akuapkg:plugin.json",
 }
 
 [

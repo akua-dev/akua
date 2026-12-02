@@ -16,6 +16,8 @@ def _upstream_impl(module_ctx):
             Label(":patches/0004-runtime-record-missing-required-attribute-on-wasm32.patch"),
             Label(":patches/0005-loader-skip-unresolved-identifiers-when-listing-options.patch"),
             Label(":patches/0006-evaluator-record-a-failed-type-check-on-wasm32.patch"),
+            Label(":patches/0007-evaluator-skip-schema-checks-after-a-recorded-error-on-wasm32.patch"),
+            Label(":patches/0008-runner-keep-the-default-panic-report-on-wasm32.patch"),
         ],
         sha256 = sha256,
         strip_prefix = "kcl-" + revision,

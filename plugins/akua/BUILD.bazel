@@ -1,18 +1,19 @@
-"""Portable package-authoring plugin sources."""
+"""The Akua plugin for coding agents: skills and the MCP server."""
 
 load("@bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 
 exports_files(
-    [
-        "BUILD.bazel",
-        "plugin.json",
-    ],
+    ["BUILD.bazel"],
     visibility = ["//visibility:public"],
 )
 
 filegroup(
     name = "plugin_content",
-    srcs = ["plugin.json"] + glob(["skills/**"]),
+    srcs = [
+        ".mcp.json",
+        "mcp.json",
+        "plugin.json",
+    ] + glob(["skills/**"]),
     visibility = ["//visibility:public"],
 )
 

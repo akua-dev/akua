@@ -33,6 +33,7 @@ new install command. Deleting the local Secret alone does not release the bindin
 | --- | --- |
 | `platformOrigin` | Akua API origin (https). Default `https://api.akua.dev`. |
 | `image.repository`, `image.digest` | Agent image; digest is required (`sha256:` + 64 hex). |
+| `updater.enabled` | Default `true`. `false` renders no updater objects (hosted clusters). |
 | `updater.image.repository`, `updater.image.digest` | Updater image; each falls back to the agent image when empty. |
 | `access` | Required. Exactly one of `{"cluster": {}}` or `{"namespaces": [...]}`. |
 | `enrollment.method` | `code` (attached cluster) or `federated` (hosted cluster). |
@@ -43,11 +44,13 @@ new install command. Deleting the local Secret alone does not release the bindin
 | `distribution` | Optional: `k0s`, `k3s`, `kubeadm`, `eks`, `gke`, `aks`, `other`. |
 | `priorityClassName`, `nodeSelector`, `tolerations`, `affinity` | Passed to both pods. |
 
-Hosted clusters install this chart as a k0s Helm extension with
-`enrollment.method=federated` and `access: {cluster: {}}`: Akua fully manages
-a hosted cluster, so its `akua-apply` is cluster-admin and the chart refuses
-any other grant there. Attached clusters use `code` and keep the minimal
-grant their owner chose.
+On hosted clusters the connector beside the control plane applies this chart
+with `enrollment.method=federated`, `access: {cluster: {}}` and
+`updater.enabled=false`: Akua fully manages a hosted cluster, so its
+`akua-apply` is cluster-admin and the chart refuses any other grant there, and
+the control-plane connector applies every release, so no updater runs in the
+cluster. Attached clusters use `code`, keep the minimal grant their owner
+chose and run the updater.
 
 This directory is also an Akua package (`akua.toml`, `package.k`) that
 renders the chart unchanged, with the chart's values as its typed inputs, so
@@ -69,6 +72,9 @@ authority over workloads.
 
 ## Updates
 
+On hosted clusters the connector beside the control plane applies each
+release; the rest of this section describes attached clusters.
+
 A release is this chart rendered for the cluster. The updater applies it as
 `akua-apply` without its own objects, keeps the last good one in Secret
 `akua-agent-bundle`, and rolls back to it when the new agent does not pass its
@@ -83,6 +89,11 @@ Akua shows the missing permissions and the `helm upgrade` command, and the
 rights stay with you.
 
 ## Objects
+
+With `updater.enabled=false` the chart renders none of the updater's objects:
+no ServiceAccount, ClusterRole, Role, bindings or Deployment
+`akua-agent-updater`, no Secrets `akua-agent-bundle` and `akua-updater-bundle`,
+and the `akua-agent` Role names neither Secret.
 
 - ServiceAccounts `akua-agent`, `akua-agent-updater` (token mounted) and
   `akua-apply` (no token; only impersonated).

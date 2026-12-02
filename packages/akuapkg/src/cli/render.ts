@@ -46,9 +46,12 @@ export const render = (context: VerbContext) =>
     },
     verb(
       "akuapkg.render",
+      "plans",
       Effect.fnUntraced(function*(flags, mode) {
-        if (Option.isSome(flags.summaryOut) && (flags.dryRun || flags.stdout)) {
-          return yield* usageFailure("--summary-out conflicts with --dry-run and --stdout")
+        // --plan renders as --dry-run does: nothing written.
+        const dryRun = flags.dryRun || flags.plan
+        if (Option.isSome(flags.summaryOut) && (dryRun || flags.stdout)) {
+          return yield* usageFailure("--summary-out conflicts with --dry-run, --plan and --stdout")
         }
         const fs = yield* FileSystem.FileSystem
         // Provided here, not around the command: only a render loads the addon.
@@ -56,7 +59,7 @@ export const render = (context: VerbContext) =>
           packagePath: flags.packagePath,
           inputsPath: flags.inputs,
           out: flags.out,
-          dryRun: flags.dryRun || flags.stdout,
+          dryRun: dryRun || flags.stdout,
           strict: flags.strict,
           offline: flags.offline
         }).pipe(Effect.provide(context.services), Effect.mapError(reportable))
@@ -73,7 +76,7 @@ export const render = (context: VerbContext) =>
           mode,
           flags.debug ? { summary: renderSummaryJson(summary), evalResult: rendered.resources } : renderSummaryJson(summary),
           () =>
-            `${flags.dryRun ? "would render" : "rendered"}: ${summary.manifests} manifest(s) → ${summary.target} ` +
+            `${dryRun ? "would render" : "rendered"}: ${summary.manifests} manifest(s) → ${summary.target} ` +
             `(${summary.hash})`
         )
       })

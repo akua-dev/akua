@@ -695,10 +695,10 @@ export class OciRegistry extends Context.Service<OciRegistry, {
         return response
       })
 
-      const failedUpload = Effect.fnUntraced(function*(response: HttpClientResponse.HttpClientResponse) {
+      const failedUpload = Effect.fnUntraced(function*(what: string, response: HttpClientResponse.HttpClientResponse) {
         const body = yield* response.text.pipe(Effect.result)
         return yield* pushFailed(
-          `registry returned ${response.status} on blob upload: ${body._tag === "Success" ? body.success : ""}`,
+          `registry returned ${response.status} on ${what}: ${body._tag === "Success" ? body.success : ""}`,
           body._tag === "Failure" ? body.failure : undefined
         )
       })
@@ -727,7 +727,7 @@ export class OciRegistry extends Context.Service<OciRegistry, {
           body: bytes,
           token
         })
-        if (put.status !== 201 && put.status !== 202) return yield* failedUpload(put)
+        if (put.status !== 201 && put.status !== 202) return yield* failedUpload("blob upload", put)
       })
 
       const putManifest = Effect.fnUntraced(function*(
@@ -744,7 +744,7 @@ export class OciRegistry extends Context.Service<OciRegistry, {
           contentType: OCI_MANIFEST,
           token
         })
-        if (response.status < 200 || response.status >= 300) return yield* failedUpload(response)
+        if (response.status < 200 || response.status >= 300) return yield* failedUpload(`manifest \`${tag}\``, response)
       })
 
       const target = (reference: string) => {

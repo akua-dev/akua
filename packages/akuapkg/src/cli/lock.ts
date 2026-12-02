@@ -93,6 +93,7 @@ export const lock = (context: VerbContext) =>
     },
     verb(
       "akuapkg.lock",
+      (flags) => !flags.check,
       Effect.fnUntraced(function*(flags, mode) {
         yield* loadManifestForLock(flags.workspace)
         const prior = yield* priorLock(flags.workspace)

@@ -20,21 +20,22 @@ MCP server to set up.
 
 ## Skills
 
-The repository ships [Agent Skills](https://agentskills.io) under
-[`skills/`](../plugins/akuapkg/skills/): task procedures an agent loads when the task
-matches.
+The [Akua agent plugin](../plugins/) ships [Agent Skills](https://agentskills.io)
+under [`plugins/akua/skills/`](../plugins/akua/skills/): task procedures an
+agent loads when the task matches.
 
 | Skill | Use when |
 |---|---|
-| [new-package](../plugins/akuapkg/skills/new-package/) | starting a Package, typed against Kubernetes and CRDs |
-| [inspect-package](../plugins/akuapkg/skills/inspect-package/) | auditing a Package or chart before using it |
-| [test-and-lint](../plugins/akuapkg/skills/test-and-lint/) | setting up checks, tests and golden snapshots |
-| [diff-gate](../plugins/akuapkg/skills/diff-gate/) | reviewing what a dependency or input change does to the output |
-| [publish-signed](../plugins/akuapkg/skills/publish-signed/) | publishing a signed, attested Package |
-| [migrate-helmfile](../plugins/akuapkg/skills/migrate-helmfile/) | turning a `helmfile.yaml` into a Package |
+| [new-package](../plugins/akua/skills/new-package/) | starting a Package, typed against Kubernetes and CRDs |
+| [check-and-test](../plugins/akua/skills/check-and-test/) | running the fast check, setting up tests, golden snapshots and CI gates |
+| [inspect-package](../plugins/akua/skills/inspect-package/) | auditing a Package or chart before using it |
+| [diff-gate](../plugins/akua/skills/diff-gate/) | reviewing what a dependency or input change does to the output |
+| [publish-signed](../plugins/akua/skills/publish-signed/) | publishing a signed, attested Package |
+| [migrate-helmfile](../plugins/akua/skills/migrate-helmfile/) | turning a `helmfile.yaml` into a Package |
 
-Agents that read repository-local skills pick them up from a checkout. For a
-global install, follow your agent's instructions for Agent Skills.
+Install the plugin in Claude Code or Codex as described in
+[plugin installation](../plugins/README.md#install); other agents can add
+the skills with `bunx skills add akua-dev/akua`.
 
 ## A typical loop
 
@@ -43,7 +44,7 @@ intent: "add Traefik to the checkout service"
 
 akuapkg add traefik --oci oci://ghcr.io/traefik/helm/traefik --version 37.1.1
 edit package.k: call traefik.template(...) with typed traefik.Values
-akuapkg check                  # parse, imports, lockfile
+akuapkg check                  # parse, imports, lockfile, input contract
 akuapkg render --dry-run       # type errors come back as E_RENDER_KCL
 akuapkg test --golden          # snapshot drift shows what changed
 git commit, open a pull request; CI runs akuapkg lock --check and verify
@@ -65,7 +66,7 @@ description: What this does and when to use it, with trigger words.
 Step-by-step instructions.
 ```
 
-Validate it with `bunx skills-ref validate ./plugins/akuapkg/skills/my-skill`.
+Validate it with `bunx skills-ref validate ./plugins/akua/skills/my-skill`.
 
 ## Related topics
 

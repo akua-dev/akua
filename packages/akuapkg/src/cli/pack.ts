@@ -5,7 +5,7 @@ import { ExitCode, fail } from "../contract"
 import { layerDigest, packWorkspace } from "../package-tar"
 import type { VerbContext } from "./context"
 import { joinPath } from "./files"
-import { verb } from "./report"
+import { verb, writes } from "./report"
 import { emit, universal } from "./universal"
 import { loadManifestForLock, vendorTrees } from "./workspace"
 
@@ -27,6 +27,7 @@ export const pack = (context: VerbContext) =>
     },
     verb(
       "akuapkg.pack",
+      writes,
       Effect.fnUntraced(function*(flags, mode) {
         const fs = yield* FileSystem.FileSystem
         const path = yield* Path.Path

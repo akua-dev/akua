@@ -2,7 +2,7 @@ import { Effect, Option } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { ExitCode, fail } from "../contract"
 import type { VerbContext } from "./context"
-import { verb } from "./report"
+import { verb, writes } from "./report"
 import { emit, universal } from "./universal"
 import { loadLock, loadManifest, manifestFailure, removeGeneratedCrds, saveLock, saveManifest } from "./workspace"
 
@@ -21,6 +21,7 @@ export const remove = (context: VerbContext) =>
     },
     verb(
       "akuapkg.remove",
+      writes,
       Effect.fnUntraced(function*(flags, mode) {
         const manifest = yield* loadManifest(flags.workspace).pipe(
           Effect.catchTags({

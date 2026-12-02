@@ -441,8 +441,9 @@ export const contract: ApiContract = {
 			"required": true,
 			"schema": {
 				"type": "string",
+				"description": "The version ID (`pkgv_...`) from the publication Operation, or the version number as published.",
 				"minLength": 1,
-				"maxLength": 55
+				"maxLength": 128
 			}
 		},
 		"path:workspace_id": {
@@ -801,6 +802,7 @@ export const contract: ApiContract = {
 			"auth": true,
 			"parameters": [
 				"path:billing_account",
+				"header:akua-context",
 				"header:idempotency-key",
 				"header:if-match:2"
 			],
@@ -834,7 +836,8 @@ export const contract: ApiContract = {
 			"summary": "Get a billing account",
 			"auth": true,
 			"parameters": [
-				"path:billing_account"
+				"path:billing_account",
+				"header:akua-context"
 			]
 		},
 		{
@@ -844,7 +847,8 @@ export const contract: ApiContract = {
 			"summary": "Get a billing account policy",
 			"auth": true,
 			"parameters": [
-				"path:billing_account"
+				"path:billing_account",
+				"header:akua-context"
 			]
 		},
 		{
@@ -854,6 +858,7 @@ export const contract: ApiContract = {
 			"summary": "List billing accounts",
 			"auth": true,
 			"parameters": [
+				"header:akua-context",
 				"query:organization",
 				"query:cursor:3",
 				"query:state"
@@ -867,6 +872,7 @@ export const contract: ApiContract = {
 			"auth": true,
 			"parameters": [
 				"path:billing_account",
+				"header:akua-context",
 				"header:idempotency-key",
 				"header:if-match:2"
 			],
@@ -885,6 +891,7 @@ export const contract: ApiContract = {
 			"auth": true,
 			"parameters": [
 				"path:billing_account",
+				"header:akua-context",
 				"header:idempotency-key"
 			]
 		},
@@ -895,7 +902,8 @@ export const contract: ApiContract = {
 			"summary": "Test billing account permissions",
 			"auth": true,
 			"parameters": [
-				"path:billing_account"
+				"path:billing_account",
+				"header:akua-context"
 			],
 			"body": {
 				"required": true,
@@ -3113,7 +3121,7 @@ export const contract: ApiContract = {
 							"enum": [
 								"hosted"
 							],
-							"description": "Akua runs the control plane in the Region; you join your own servers."
+							"description": "Akua runs the control plane in the Region; you add the servers, and the create Operation keeps running until the first one has joined and the Cluster is ready."
 						},
 						"name": {
 							"type": "string",

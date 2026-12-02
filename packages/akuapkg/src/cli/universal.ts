@@ -12,7 +12,7 @@ export const universal = {
     Flag.optional,
     Flag.withDescription("Emit structured JSON to stdout (§1.1); default for agents, `--no-json` forces text")
   ),
-  plan: Flag.Boolean("plan").pipe(Flag.withDefault(false), Flag.withDescription("Compute the plan; do not write (§4)")),
+  plan: Flag.Boolean("plan").pipe(Flag.withDefault(false), Flag.withDescription("Write nothing: report what would be written, or refuse when the command cannot (§4)")),
   timeout: Flag.String("timeout").pipe(
     Flag.optional,
     Flag.withDescription("Wall-clock cap (§5); renders are bounded by fuel instead")

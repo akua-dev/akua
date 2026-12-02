@@ -151,9 +151,9 @@ schema Input:
 input: Input = ctx.input()
 ```
 
-These remain normal KCL fields: `akua pkg export` includes their types and
-defaults, and standalone `akua pkg render --inputs inputs.yaml` uses the values
-in that file. The CLI does not discover a public URL or contact a platform
+These remain normal KCL fields: `akua pkg check` lists the ones a Package
+declares, `akua pkg export` includes their types and defaults, and standalone
+`akua pkg render --inputs inputs.yaml` uses the values in that file. The CLI does not discover a public URL or contact a platform
 during rendering. The Package decides how its application consumes these inputs.
 `primary_url` names one full primary address, including its served path, not
 every attached domain. An Install host can evaluate in isolation to discover

@@ -1,6 +1,7 @@
 {{- $ns := include "akua.namespace" . -}}
 # These rules are the permissions the agent and the updater need; they are
-# released together with the agent image.
+# released together with the agent image. Without the updater (hosted
+# clusters) neither its objects nor the agent's access to its state exist.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -45,13 +46,15 @@ rules:
     verbs: ["impersonate"]
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["akua-agent-identity", "akua-tunnel-connector", "akua-updater-bundle"]
+    resourceNames: ["akua-agent-identity", "akua-tunnel-connector"{{ if .Values.updater.enabled }}, "akua-updater-bundle"{{ end }}]
     verbs: ["get", "update", "patch"]
+  {{- if .Values.updater.enabled }}
   # The updater's state: the agent applies the updater's objects only while it is idle.
   - apiGroups: [""]
     resources: ["secrets"]
     resourceNames: ["akua-agent-bundle"]
     verbs: ["get"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -68,6 +71,7 @@ subjects:
   - kind: ServiceAccount
     name: akua-agent
     namespace: {{ $ns }}
+{{- if .Values.updater.enabled }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -144,3 +148,4 @@ subjects:
   - kind: ServiceAccount
     name: akua-agent-updater
     namespace: {{ $ns }}
+{{- end }}

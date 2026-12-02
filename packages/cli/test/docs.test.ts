@@ -155,6 +155,76 @@ it.effect('searches Mintlify with a generic query and returns five compact ranke
 	})
 );
 
+for (const argv of [['install a kcl package'], ['install', 'a', 'kcl', 'package']]) {
+	it.effect(`searches instead of reading a page when given a phrase: ${argv.join(' | ')}`, () =>
+		Effect.gen(function* () {
+			const requests: Request[] = [];
+			const result = yield* invoke(['docs', ...argv, '--json'], (input, init) => {
+				requests.push(new Request(input, init));
+				return Promise.resolve(Response.json(searchResponse([matchText('Packages')])));
+			});
+			expect(result.code).toBe(0);
+			expect(requests.map((request) => `${request.method} ${request.url}`)).toEqual([
+				'POST https://docs.akua.dev/mcp'
+			]);
+			expect(
+				yield* Effect.promise(() => requests[0]?.json() ?? Promise.resolve(null))
+			).toMatchObject({
+				params: { arguments: { query: 'install a kcl package' } }
+			});
+			const output = JSON.parse(result.stdout);
+			expect(output.observations).toEqual([
+				'"install a kcl package" is not a docs path; showing search results instead.'
+			]);
+			expect(output.data).toEqual([
+				{
+					title: 'Packages',
+					url: 'https://docs.akua.dev/clusters/import#prerequisites',
+					snippet: 'Connect a cluster'
+				}
+			]);
+		})
+	);
+}
+
+it.effect('reads a page whose path carries surrounding whitespace', () =>
+	Effect.gen(function* () {
+		const urls: string[] = [];
+		const result = yield* invoke(['docs', ' quickstart ', '--json'], (input, init) => {
+			urls.push(new Request(input, init).url);
+			return Promise.resolve(
+				new Response('# Quickstart\n', { headers: { 'content-type': 'text/markdown' } })
+			);
+		});
+		expect(result.code).toBe(0);
+		expect(urls).toEqual(['https://docs.akua.dev/quickstart']);
+	})
+);
+
+it.effect('searches for the path when no docs page exists there, and says so', () =>
+	Effect.gen(function* () {
+		const requests: string[] = [];
+		const result = yield* invoke(['docs', 'primary_url'], (input, init) => {
+			const request = new Request(input, init);
+			requests.push(`${request.method} ${request.url}`);
+			return Promise.resolve(
+				request.method === 'GET'
+					? new Response('not found', { status: 404 })
+					: Response.json(searchResponse([matchText('Install-provided inputs')]))
+			);
+		});
+		expect(result.code).toBe(0);
+		expect(requests).toEqual([
+			'GET https://docs.akua.dev/primary_url',
+			'POST https://docs.akua.dev/mcp'
+		]);
+		expect(result.stdout).toContain(
+			'No docs page at https://docs.akua.dev/primary_url; showing search results for "primary_url" instead.'
+		);
+		expect(result.stdout).toContain('Install-provided inputs');
+	})
+);
+
 it.effect('reports an empty search without inventing a result', () =>
 	Effect.gen(function* () {
 		const result = yield* invoke(['docs', 'search', 'no match', '--json'], () =>
@@ -222,7 +292,7 @@ for (const path of [
 
 for (const response of [
 	() => new Response('', { status: 302, headers: { location: 'https://evil.test/page' } }),
-	() => new Response('not found', { status: 404 }),
+	() => new Response('unavailable', { status: 503 }),
 	() => new Response('<html>not markdown</html>', { headers: { 'content-type': 'text/html' } }),
 	() =>
 		new Response('too large', {

@@ -51,6 +51,18 @@ export interface CommandResult {
 }
 
 /**
+ * The message of the Rust panic a guest reported on stderr before it
+ * aborted: wasm32 builds use panic=abort, so a panic reaches the host only
+ * as a trap, and the standard panic report is the one place its message
+ * survives. The Rust location is dropped; it names the guest's own source.
+ */
+export const guestPanic = (stderr: Uint8Array): string | undefined => {
+  const report = /panicked at [^\n]*:\n([\s\S]*?)\n(?:note: |$)/.exec(new TextDecoder().decode(stderr))
+  const message = report?.[1]?.trim()
+  return message === "" ? undefined : message
+}
+
+/**
  * A compiled WASI command module (the render worker). `run` never suspends,
  * so a plugin import can run another command (`pkg.render`) synchronously.
  */

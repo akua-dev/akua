@@ -383,6 +383,7 @@ export const verify = (context: Pick<VerbContext, "fetchers" | "version">) =>
     },
     verb(
       "akuapkg.verify",
+      "reads",
       Effect.fnUntraced(function*(flags, mode) {
         if (Option.isSome(flags.tarball)) {
           return yield* tarballVerify(context, { ...flags, tarball: flags.tarball.value }, mode)

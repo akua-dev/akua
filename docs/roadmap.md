@@ -29,7 +29,7 @@ As of v0.13.3:
   when a key is set); cosign signing and SLSA v1 attestation on `publish`;
   offline `pack`, `sign`, `verify --tarball` and `push --sig` for air-gapped
   transfers.
-- **Author loop.** `check`, `lint`, `fmt`, `test` with golden snapshots,
+- **Author loop.** `check`, `fmt`, `test` with golden snapshots,
   `diff`, `inspect`, `repl`.
 - **One release.** `akuapkg` and the `akua` CLI (which embeds it as
   `akua pkg`) ship together from this repository, built with Bazel.

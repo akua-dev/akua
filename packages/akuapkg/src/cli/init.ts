@@ -40,15 +40,45 @@ schema Input:
     replicas: int = 2
     """Number of replicas."""
 
+    @ui(sensitive=True)
+    apiKey: str = ""
+    """API key, rendered into a Secret. Install forms hide sensitive inputs."""
+
+    # Install-provided inputs: an install host such as Akua sets these reserved
+    # fields and keeps them out of its form; a local render reads them from
+    # --inputs. Declare only the ones the Package uses; see
+    # docs/package-format.md#renderer-provided-inputs.
+    namespace: str = "default"
+    """Kubernetes namespace of the installation."""
+
+    release_name: str = "web"
+    """Release name unique to the installation."""
+
+    primary_url: str = ""
+    """Primary public URL including its path, or "" without a public route."""
+
     check:
         replicas >= 1, "replicas must be at least 1"
 
 input: Input = ctx.input()
 
-resources = [corev1.ConfigMap {
-    metadata.name = input.appName
-    data.replicas = str(input.replicas)
-}]
+_labels = {"app.kubernetes.io/instance" = input.release_name}
+
+resources = [
+    corev1.ConfigMap {
+        metadata.name = input.appName
+        metadata.namespace = input.namespace
+        metadata.labels = _labels
+        data.replicas = str(input.replicas)
+        data.APP_URL = input.primary_url
+    }
+    corev1.Secret {
+        metadata.name = "\${input.appName}-credentials"
+        metadata.namespace = input.namespace
+        metadata.labels = _labels
+        stringData.API_KEY = input.apiKey
+    }
+]
 `
 
 const INPUTS_EXAMPLE = `appName: hello
@@ -134,8 +164,10 @@ export const init = (context: VerbContext) =>
     },
     verb(
       "akuapkg.init",
+      "plans",
       Effect.fnUntraced(function*(flags, mode) {
         const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
         const { name, target } = yield* initTarget(flags.name)
         if (name === "") {
           return yield* fail(
@@ -146,7 +178,6 @@ export const init = (context: VerbContext) =>
             `pass \`${context.name} init <name>\` or run from a named directory`
           )
         }
-        yield* fs.makeDirectory(target, { recursive: true }).pipe(Effect.mapError(io(target)))
         // Only the default version's digest is known without the network.
         const lock: ReadonlyArray<readonly [string, string]> = flags.k8s === DEFAULT_K8S_VERSION
           ? [["akua.lock", akuaLock(context.name)]]
@@ -171,16 +202,22 @@ export const init = (context: VerbContext) =>
             }
           }
         }
-        for (const [file, contents] of files) {
-          const destination = within(target, file)
-          yield* fs.writeFileString(destination, contents).pipe(Effect.mapError(io(destination)))
+        if (!flags.plan) {
+          yield* fs.makeDirectory(target, { recursive: true }).pipe(Effect.mapError(io(target)))
+          for (const [file, contents] of files) {
+            const destination = within(target, file)
+            yield* fs.writeFileString(destination, contents).pipe(Effect.mapError(io(destination)))
+          }
         }
-        const resolved = yield* fs.realPath(target).pipe(Effect.orElseSucceed(() => target))
-        const output = { name, path: resolved, files: files.map(([file]) => file) }
+        // A planned directory does not exist yet: its absolute path is the one a run reports.
+        const resolved = yield* fs.realPath(target).pipe(Effect.orElseSucceed(() => path.resolve(target)))
+        const output = { ...(flags.plan ? { plan: true } : {}), name, path: resolved, files: files.map(([file]) => file) }
         yield* emit(
           mode,
           output,
-          () => [`scaffolded ${name} at ${resolved}`, ...output.files.map((file) => `  + ${file}`)].join("\n")
+          () =>
+            [`${flags.plan ? "would scaffold" : "scaffolded"} ${name} at ${resolved}`, ...output.files.map((file) => `  + ${file}`)]
+              .join("\n")
         )
       })
     )

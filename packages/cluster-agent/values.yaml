@@ -12,8 +12,12 @@ release:
   version: ""
   protocol: 1
 
-# Updater image. Both unset: the updater runs the agent image.
+# The updater replaces the agent with the next release. false on hosted
+# clusters, where the connector beside the control plane applies every
+# release: no updater objects are rendered.
 updater:
+  enabled: true
+  # Updater image. Both unset: the updater runs the agent image.
   image:
     repository: ""
     digest: ""

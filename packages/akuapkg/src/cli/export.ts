@@ -23,6 +23,7 @@ export const exportSchema = (context: VerbContext) =>
     },
     verb(
       "akuapkg.export",
+      (flags) => Option.isSome(flags.out),
       Effect.fnUntraced(function*(flags, mode) {
         const fs = yield* FileSystem.FileSystem
         const path = yield* Path.Path

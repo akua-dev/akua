@@ -8,17 +8,17 @@ verification. The hosted API and platform concepts belong to the CLI.
 
 ## Before making any change
 
-1. Check if a skill already covers the task: [`skills/`](../../plugins/akuapkg/skills/)
+1. Check if a skill already covers the task: [`skills/`](../../plugins/akua/skills/)
 2. Read the relevant format spec in [`docs/`](../../docs/)
 3. Obey [`docs/cli-contract.md`](../../docs/cli-contract.md) - every verb
-4. Run `akuapkg check && akuapkg lint && akuapkg test && akuapkg fmt --check` locally
+4. Run `akuapkg check && akuapkg test && akuapkg fmt --check` locally
 
 ## References
 
 - Commands and universal output: [CLI contract](../../docs/cli-contract.md).
 - Authoring and dependency locks: [Package format](../../docs/package-format.md), [lockfile](../../docs/lockfile-format.md), [typed resources](../../docs/typed-resources.md).
 - Rendering: [architecture](../../docs/architecture.md), [sandbox security](../../docs/security-model.md), [debugging](../../docs/debugging.md).
-- Consumers: [SDK](../../docs/sdk.md), [CLI](../cli/AGENTS.md), [agent skills](../../plugins/akuapkg/skills/).
+- Consumers: [SDK](../../docs/sdk.md), [CLI](../cli/AGENTS.md), [agent skills](../../plugins/akua/skills/).
 - Build and release: [building](../../docs/building.md), [releasing](../../docs/releasing.md).
 
 ## Non-negotiable invariants
@@ -27,7 +27,7 @@ Violations of these are architectural bugs:
 
 **CLI contract holds universally.** Every verb emits `--json`, accepts the universal flags, uses typed exit codes (0/1/2/6 in use; 3/4/5 reserved). Structured errors on stderr, never prose. Agent-context auto-detection runs silently; see [cli-contract §1.4](../../docs/cli-contract.md#14-agent-context).
 
-**The toolchain is cloud-independent.** Hosted-platform commands live in the `akua` CLI (`packages/cli/`), never in this package. Package authoring plus `render`, `export`, `check`, `lint`, `test`, and `verify` must not import hosted API code.
+**The toolchain is cloud-independent.** Hosted-platform commands live in the `akua` CLI (`packages/cli/`), never in this package. Package authoring plus `render`, `export`, `check`, `test`, and `verify` must not import hosted API code.
 
 **Canonical form is typed code.** KCL for Packages, typed against pinned Kubernetes and CRD schemas. YAML is a derived view via `akuapkg export`, never authoritative. Users author their own higher-level schemas (App, Environment, Cluster, Workspace - whatever fits their shape) in KCL inside their workspace; akua does not ship a KRM vocabulary.
 
@@ -75,9 +75,8 @@ That's it. akua does **not** specify `App`, `Environment`, `Cluster`, `Secret`, 
 ## Quality gates
 
 ```sh
-akuapkg check          # manifest, lockfile and package.k, no execution
+akuapkg check          # manifest, lockfile, package.k parse and imports, input contract; no execution
 akuapkg fmt --check    # fail CI if any file needs formatting
-akuapkg lint           # KCL parse and imports
 akuapkg lock --check   # akua.lock and .akua/crds/ match akua.toml
 akuapkg test --golden  # test_*.k assertions + golden snapshots
 akuapkg verify         # akua.toml ↔ akua.lock integrity + signatures

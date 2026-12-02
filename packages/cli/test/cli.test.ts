@@ -10,7 +10,7 @@ import {
 	writeFileString
 } from './fs-test';
 import { BunCrypto, BunServices } from '@effect/platform-bun';
-import { Cause, ConfigProvider, Effect, FileSystem, Layer, Path } from 'effect';
+import { Cause, ConfigProvider, Effect, FileSystem, Layer, Option, Path } from 'effect';
 
 import { main, VERSION } from '../src/bin/akua';
 import { contract } from '../src/generated/contract.gen';
@@ -72,7 +72,7 @@ it.effect(
 							path.endsWith('/registry/upstreams/ghcr-acme')
 								? { upstream_id: 'ghcr-acme', host: 'ghcr.io', path: 'acme' }
 								: path.endsWith('/packages')
-									? { id: 'pkg_fixture' }
+									? { id: 'pkg_fixture', versions: [] }
 									: path.endsWith('/versions')
 										? { id: 'op_fixture' }
 										: {
@@ -91,7 +91,13 @@ it.effect(
 			);
 			const failure = yield* Effect.gen(function* () {
 				const host = yield* PublishHost;
-				const prepared = yield* host.prepare({ name: 'web', version: '1.0.0', archiveSize: 10 });
+				const prepared = yield* host.prepare({
+					name: 'web',
+					version: '1.0.0',
+					archiveSize: 10,
+					layerDigest: `sha256:${'b'.repeat(64)}`,
+					idempotencyKey: Option.none()
+				});
 				return yield* prepared.complete.pipe(Effect.flip);
 			}).pipe(
 				Effect.provide(PackagePublishHost),

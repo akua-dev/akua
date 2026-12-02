@@ -4,7 +4,7 @@ import { Command, Flag } from "effect/cli"
 import { ExitCode, fail } from "../contract"
 import { OciRegistry, publishDigests } from "../oci"
 import type { VerbContext } from "./context"
-import { verb } from "./report"
+import { verb, writes } from "./report"
 import { emit, universal } from "./universal"
 import { readSidecar } from "./signing"
 
@@ -24,6 +24,7 @@ export const push = (context: VerbContext) =>
     },
     verb(
       "akuapkg.push",
+      writes,
       Effect.fnUntraced(function*(flags, mode) {
         const fs = yield* FileSystem.FileSystem
         const tarball = yield* fs.readFile(flags.tarball).pipe(

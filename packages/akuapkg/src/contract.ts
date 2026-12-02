@@ -45,6 +45,29 @@ export const RenderSummaryJson = Schema.Struct({
 export const renderSummaryJson = ({ files, ...summary }: RenderSummary) =>
   files.length === 0 ? summary : { ...summary, files }
 
+/**
+ * The inputs an install host binds when a Package declares them (Akua's
+ * Install host: the destination namespace, a release name unique to the
+ * installation, and the primary public URL).
+ */
+export const INSTALL_PROVIDED_INPUTS: ReadonlyArray<string> = ["namespace", "release_name", "primary_url"]
+export const INSTALL_PROVIDED_INPUTS_DOCS = "https://docs.akua.dev/packages#install-provided-inputs"
+
+/**
+ * A Package's input contract as `check` reports it: the declared `Input`
+ * fields, those marked `@ui(sensitive=True)`, and the declared
+ * install-provided ones; all empty without an `Input` schema. `error` says
+ * why a declared `Input` schema could not be read.
+ */
+export const InputContract = Schema.Struct({
+  declared: Schema.Array(Schema.String),
+  sensitive: Schema.Array(Schema.String),
+  install_provided: Schema.Array(Schema.String),
+  docs: Schema.String,
+  error: Schema.optionalKey(Schema.String)
+})
+export type InputContract = typeof InputContract.Type
+
 /** What `check --json` prints; a failed check exits 1 with this on stdout. */
 export const CheckOutput = Schema.Struct({
   status: Schema.Literals(["ok", "fail"]),
@@ -60,7 +83,9 @@ export const CheckOutput = Schema.Struct({
       line: Schema.optionalKey(Schema.Number),
       column: Schema.optionalKey(Schema.Number)
     })))
-  }))
+  })),
+  /** Present when the Package parses. */
+  inputs: Schema.optionalKey(InputContract)
 })
 export type CheckOutput = typeof CheckOutput.Type
 

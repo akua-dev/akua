@@ -1,0 +1,12 @@
+{
+  "name": "akua",
+  "interface": { "displayName": "Akua" },
+  "plugins": [
+    {
+      "name": "akua",
+      "source": { "source": "local", "path": "./plugins/akua" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_USE" },
+      "category": "Developer Tools"
+    }
+  ]
+}

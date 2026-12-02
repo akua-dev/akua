@@ -18,7 +18,7 @@ guide doesn't cover, search through the source code in `node_modules/effect/src`
   (the package toolchain is embedded in it), an adjacent `.sha256`, an entry in
   `akua-v<version>-checksums.txt`, and a native install smoke covering both
   cloud commands and a
-  real `akua pkg init` → `check` → `render` → `inspect` flow.
+  real `akua pkg init` → `check` → `render` flow.
 - Keep the tested matrix aligned across the script and workflows: macOS
   arm64/x64, glibc Linux arm64/x64, and Windows x64. Use baseline Bun targets
   for Linux x64 and Windows x64.

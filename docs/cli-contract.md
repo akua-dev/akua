@@ -83,13 +83,26 @@ that wrap akuapkg and are not produced today.
 ## 3. Idempotency keys
 
 Every command accepts `--idempotency-key`, so wrappers can pass one
-uniformly. akuapkg does not use it today.
+uniformly. `akua pkg publish` to a Workspace sends it with the version it
+publishes; without it, the key is derived from the Workspace, Package name,
+version and archive digest, so repeating the same publish answers the same
+version and Operation. A version the Workspace already holds is not
+uploaded again, so a repeat reports the version fields and the layer digest
+but no manifest digest or signature tags. A repeated key also answers a
+failed publication again: retry the same archive with a new key. Other
+commands ignore it.
 
 ## 4. Plan mode
 
-Every command accepts `--plan`. `vendor add` honors it: it reports what it
-would materialize and writes nothing. Other commands accept the flag and
-ignore it; use `render --dry-run` to render without writing.
+Every command accepts `--plan` and then writes nothing to the workspace or
+any output path; fetching a dependency may still fill the download cache
+(`cache path`). `init`, `render` (as `--dry-run`), `vendor add` and
+`publish` report what they would write; `publish` sends no API write and no
+upload. Commands that only read run as usual. A command that would write and
+cannot report a plan (`add`, `remove`, `lock`, `update`, `pack`, `pull`,
+`push`, `sign`, `cache clear`, `fmt` without `--check` or `--stdout`,
+`export --out`, `test --update-snapshots`) refuses the flag with
+`E_INVALID_FLAG` before it does anything.
 
 ## 5. Time bounds
 

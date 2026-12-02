@@ -6,7 +6,7 @@ import { type Dependency, validateDependency } from "../manifest"
 import type { VerbContext } from "./context"
 import { readOptional } from "./files"
 import { K8S_TYPES_OCI } from "./init"
-import { verb } from "./report"
+import { verb, writes } from "./report"
 import { emit, universal } from "./universal"
 import {
   generateCrds,
@@ -63,6 +63,7 @@ export const add = (context: VerbContext) =>
     },
     verb(
       "akuapkg.add",
+      writes,
       Effect.fnUntraced(function*(flags, mode) {
         const candidates: ReadonlyArray<readonly [SourceKind, Option.Option<string>]> = [
           ["oci", flags.oci],

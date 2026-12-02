@@ -5,6 +5,8 @@ third_party) to source groups and local labels: the parent monorepo also loads
 them as ordinary packages of its own workspace.
 """
 
+load("@bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+
 exports_files(
     [
         ".gitleaksignore",
@@ -17,6 +19,16 @@ exports_files(
         "patches/effect@4.1.4.patch",
         "toolchains.MODULE.bazel",
         "version.bzl",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# The plugin marketplace of this repository for Claude Code and Codex.
+copy_to_bin(
+    name = "plugin_marketplaces_bin",
+    srcs = [
+        ".agents/plugins/marketplace.json",
+        ".claude-plugin/marketplace.json",
     ],
     visibility = ["//visibility:public"],
 )

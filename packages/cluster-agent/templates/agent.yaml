@@ -55,6 +55,9 @@ spec:
               value: inCluster
             - name: AKUA_IMPERSONATE
               value: serviceAccount
+            # Whether an updater runs beside the agent, whose own objects the agent applies.
+            - name: AKUA_UPDATER
+              value: {{ ternary "inCluster" "none" .Values.updater.enabled | quote }}
             - name: AKUA_ENROLLMENT_METHOD
               value: {{ .Values.enrollment.method | quote }}
             {{- with .Values.enrollment.agentId }}

@@ -274,15 +274,10 @@ export const ERROR_CATALOG: ReadonlyArray<ErrorCatalogEntry> = [
     summary: "`akua pkg fmt` could not parse the file it was asked to format."
   },
   {
-    code: "E_LINT_FAIL",
-    section: "Commands",
-    summary: "`akua pkg lint` found the Package's KCL does not parse or imports something that does not resolve."
-  },
-  {
     code: "E_INSPECT_FAIL",
     section: "Commands",
     summary:
-      "`akua pkg inspect` could not read the Package's input surface: the KCL does not load, a tarball has no `package.k`, or the exported schema is not an object."
+      "`akua pkg inspect --oci` could not read the published Package's input schema: its KCL does not load, its tarball has no `package.k`, or the exported schema is not an object."
   },
   {
     code: "E_DIFF_NOT_DIR",
@@ -321,7 +316,7 @@ export const ERROR_CATALOG: ReadonlyArray<ErrorCatalogEntry> = [
     code: "E_PUBLISH_FAILED",
     section: "Distribution",
     summary:
-      "`akua pkg publish` or `akua pkg push` could not upload the artifact: the registry rejected authentication, an upload request failed, or the manifest was refused."
+      "`akua pkg publish` or `akua pkg push` could not upload or publish the artifact: the registry or the Akua API refused a step, or the publication failed. The message names the step, the HTTP status and the API's error."
   },
   {
     code: "E_PULL_FAILED",

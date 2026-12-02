@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Robin=20Br=C3=A4mer?= <robin.braemer@web.de>
+Date: Tue, 1 Dec 2026 22:00:00 +0100
+Subject: [PATCH 7/8] evaluator: skip schema checks after a recorded error on
+ wasm32
+
+Natively, a missing required attribute or a failed check panics and unwinds,
+so no check after it runs. On wasm32 patch 0004 and `schema_assert` record the
+error and return instead (the build uses panic=abort), and the walk went on
+into the schema's check block. A check that reads the attribute the error
+left undefined then reached a panicking builtin: `len(auth_secret) >= 32`
+with `auth_secret` missing called `len(None)`, which aborted the whole WASI
+instance, and the host saw only `RuntimeError: unreachable` instead of
+"attribute 'auth_secret' of Input is required".
+
+While a recorded error is pending, `schema_check` returns before the base,
+own and mixin checks, and the own checks stop after the first failure, as
+unwinding does natively.
+---
+diff --git a/crates/evaluator/src/schema.rs b/crates/evaluator/src/schema.rs
+index d38eb1c..50cfbb8 100644
+--- a/crates/evaluator/src/schema.rs
++++ b/crates/evaluator/src/schema.rs
+@@ -780,6 +780,14 @@ pub(crate) fn schema_check(
+     args: &ValueRef,
+     kwargs: &ValueRef,
+ ) {
++    // On wasm32 the walk goes on after a recorded error (no unwinding), where
++    // native targets would have unwound before any check ran. A check could
++    // then read an attribute the error left undefined, and a builtin such as
++    // `len(None)` panics, which aborts the whole WASI instance.
++    #[cfg(target_arch = "wasm32")]
++    if s.runtime_ctx.borrow().has_panic_info() {
++        return;
++    }
+     // Call base check function
+     {
+         let ctx_ref = ctx.borrow();
+@@ -801,6 +809,11 @@ pub(crate) fn schema_check(
+     {
+         let ctx = ctx.borrow();
+         for check_expr in &ctx.node.checks {
++            // A failed check stops the checks after it, as unwinding does natively.
++            #[cfg(target_arch = "wasm32")]
++            if s.runtime_ctx.borrow().has_panic_info() {
++                return;
++            }
+             #[cfg(not(target_arch = "wasm32"))]
+             s.walk_check_expr(&check_expr.node)
+                 .expect(kcl_error::RUNTIME_ERROR_MSG);

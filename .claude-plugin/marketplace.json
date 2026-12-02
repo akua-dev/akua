@@ -1,0 +1,13 @@
+{
+  "name": "akua",
+  "owner": { "name": "Akua", "url": "https://akua.dev" },
+  "description": "The Akua plugin for coding agents.",
+  "plugins": [
+    {
+      "name": "akua",
+      "source": "./plugins/akua",
+      "description": "Deploy and run your software on Akua from your coding agent: the akua CLI workflow, skills for authoring Packages with akua pkg, and the Akua MCP server.",
+      "category": "development"
+    }
+  ]
+}

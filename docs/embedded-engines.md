@@ -37,11 +37,10 @@ one render share one CPU budget. See
 | Command | Engines |
 |---|---|
 | `akuapkg render` | KCL, plus Helm or Kustomize when the Package calls them |
-| `akuapkg check` | KCL (parse, imports, lockfile) |
-| `akuapkg lint` | KCL parser |
+| `akuapkg check` | KCL (parse, imports, lockfile, input schema) |
 | `akuapkg fmt` | KCL formatter |
 | `akuapkg test` | KCL, plus every engine a golden render uses |
-| `akuapkg export`, `akuapkg inspect` | KCL |
+| `akuapkg export`, `akuapkg inspect --oci` | KCL |
 | `akuapkg repl` | KCL evaluator |
 
 ## Helm differences

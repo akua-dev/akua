@@ -6,7 +6,7 @@ import { signKeyed, simpleSigningPayload } from "../cosign"
 import { publishDigests } from "../oci"
 import type { VerbContext } from "./context"
 import { joinPath } from "./files"
-import { verb } from "./report"
+import { verb, writes } from "./report"
 import { emit, universal } from "./universal"
 import { cosignPassphrase, dockerReference, type Sidecar } from "./signing"
 import { loadManifestForLock } from "./workspace"
@@ -33,6 +33,7 @@ export const sign = (context: VerbContext) =>
     },
     verb(
       "akuapkg.sign",
+      writes,
       Effect.fnUntraced(function*(flags, mode) {
         const fs = yield* FileSystem.FileSystem
         const read = (what: string, path: string) =>

@@ -1,7 +1,7 @@
 import { Bytes, Context, Effect, Layer, Predicate } from "effect"
 import { ConsoleStdout, Directory, File, type Inode, OpenFile, PreopenDirectory, WASI } from "@bjorn3/browser_wasi_shim"
 import { EngineError, RenderError, WasmLoadError } from "./errors"
-import { type CommandRun, type MountedTree, type ReactorSpec, WasmHost } from "./host"
+import { type CommandRun, guestPanic, type MountedTree, type ReactorSpec, WasmHost } from "./host"
 import type { Snapshot } from "./snapshot"
 
 type Tree = Map<string, Tree | Uint8Array>
@@ -196,7 +196,8 @@ export const JsWasmHost = Layer.effect(
 
         const exitCode = yield* Effect.try({
           try: () => wasi.start({ exports: { memory, _start: () => start() } }),
-          catch: (cause) => new RenderError({ message: `${name} trapped: ${String(cause)}` })
+          catch: (cause) =>
+            new RenderError({ message: `${name} trapped: ${guestPanic(Bytes.concat(stderr)) ?? String(cause)}` })
         })
         return { exitCode, stdout: Bytes.concat(stdout), stderr: Bytes.concat(stderr) }
       })

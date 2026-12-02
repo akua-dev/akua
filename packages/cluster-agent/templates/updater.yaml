@@ -1,4 +1,5 @@
 {{- $ns := include "akua.namespace" . -}}
+{{- if .Values.updater.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -70,3 +71,4 @@ spec:
       volumes:
         - name: tmp
           emptyDir: {}
+{{- end }}

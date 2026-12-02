@@ -278,6 +278,16 @@ crate.annotation(
     patch_args = ["-p3"],
     patches = [
         "//third_party/kcl:patches/0006-evaluator-record-a-failed-type-check-on-wasm32.patch",
+        "//third_party/kcl:patches/0007-evaluator-skip-schema-checks-after-a-recorded-error-on-wasm32.patch",
+    ],
+    repositories = ["akua_worker_crates"],
+    version = "0.13.0",
+)
+crate.annotation(
+    crate = "kcl-runner",
+    patch_args = ["-p3"],
+    patches = [
+        "//third_party/kcl:patches/0008-runner-keep-the-default-panic-report-on-wasm32.patch",
     ],
     repositories = ["akua_worker_crates"],
     version = "0.13.0",

@@ -34,6 +34,7 @@ export const repl = (context: VerbContext) =>
     universal,
     verb(
       "akuapkg.repl",
+      "reads",
       Effect.fnUntraced(function*(_flags, mode) {
         const fs = yield* FileSystem.FileSystem
         const stdio = yield* Stdio.Stdio

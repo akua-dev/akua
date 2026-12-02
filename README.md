@@ -27,6 +27,9 @@ Then work out with me what I want to set up, and ask me before you change anythi
 ```
 <!-- generated:quickstart-prompt:end -->
 
+In Claude Code and Codex you can [install the Akua plugin](plugins/#install)
+instead, so your agent knows Akua in every session.
+
 Prefer the terminal? Install the CLI and sign in:
 
 ```sh

@@ -10,7 +10,6 @@ import { exportSchema } from "./cli/export"
 import { fmt } from "./cli/fmt"
 import { init } from "./cli/init"
 import { inspect } from "./cli/inspect"
-import { lint } from "./cli/lint"
 import { lock } from "./cli/lock"
 import { pack } from "./cli/pack"
 import { publish } from "./cli/publish"
@@ -78,7 +77,6 @@ export const akuapkgCommand = (name: string, version: string, assets: HostAssets
     Command.withSubcommands([
       render(context),
       check(context),
-      lint(context),
       fmt(context),
       exportSchema(context),
       inspect(context),

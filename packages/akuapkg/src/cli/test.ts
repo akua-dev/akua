@@ -262,6 +262,7 @@ export const test = (context: VerbContext) =>
     },
     verb(
       "akuapkg.test",
+      (flags) => flags.updateSnapshots,
       Effect.fnUntraced(function*(flags, mode) {
         const run = Effect.gen(function*() {
           const report = yield* assertions(flags.workspace)

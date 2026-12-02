@@ -48,6 +48,7 @@ export const docsHelp = [
 	`  Current docs index: ${DOCS_INDEX}`,
 	'  akua docs search "<query>"    Search current docs; keep queries free of secrets and identifying values.',
 	'  akua docs <path>              Read a docs page as Markdown, for example: akua docs quickstart',
+	'                                A phrase, or a path without a page, runs the search instead.',
 	'  No sign-in required. Use --json for structured output.',
 	''
 ].join('\n');
@@ -64,6 +65,14 @@ const docsError = (url: string, reason: string, cause?: unknown) =>
 		{ value: cause }
 	);
 
+/** The docs server has no page at `url`; `akua docs <path>` searches instead. */
+class DocsPageMissing extends Schema.TaggedError<DocsPageMissing>()('DocsPageMissing', {
+	url: Schema.String
+}) {}
+
+const httpFailure = (url: string, status: number) =>
+	docsError(url, `Documentation request failed (HTTP ${status}).`);
+
 /** Limits the whole exchange, including streamed response bodies, without following redirects. */
 const requestText = Effect.fn('docs.request')(function* (
 	request: HttpClientRequest.HttpClientRequest
@@ -72,8 +81,9 @@ const requestText = Effect.fn('docs.request')(function* (
 	const url = request.url;
 	return yield* Effect.gen(function* () {
 		const response = yield* client.execute(request);
+		if (response.status === 404) return yield* new DocsPageMissing({ url });
 		if (response.status < 200 || response.status >= 300) {
-			return yield* docsError(url, `Documentation request failed (HTTP ${response.status}).`);
+			return yield* httpFailure(url, response.status);
 		}
 		if (Number(response.headers['content-length'] ?? 0) > MAX_BYTES) {
 			return yield* docsError(url, 'Documentation response exceeds 1 MiB.');
@@ -94,7 +104,7 @@ const requestText = Effect.fn('docs.request')(function* (
 		Effect.provideService(FetchHttpClient.RequestInit, { redirect: 'error', credentials: 'omit' }),
 		Effect.timeout('30 seconds'),
 		Effect.mapError((error) =>
-			error._tag === 'AkuaCliError'
+			error._tag === 'AkuaCliError' || error._tag === 'DocsPageMissing'
 				? error
 				: docsError(
 						url,
@@ -111,7 +121,7 @@ const readPage = Effect.fn('docs.read')(function* (
 	path: string
 ): Effect.fn.Return<
 	RenderEnvelope,
-	AkuaCliError | UsageFailure,
+	AkuaCliError | UsageFailure | DocsPageMissing,
 	HttpClient.HttpClient | Invocation
 > {
 	const decoded = yield* Schema.decodeUnknownEffect(PagePath)(path.replace(/^\//, '')).pipe(
@@ -212,7 +222,7 @@ const searchDocs = Effect.fn('docs.search')(function* (
 				params: { name: 'search_akua_docs', arguments: { query: query.trim() } }
 			})
 		)
-	);
+	).pipe(Effect.catchTag('DocsPageMissing', ({ url }) => Effect.fail(httpFailure(url, 404))));
 	const data = yield* searchResponse(response);
 	return {
 		command: 'akua docs search',
@@ -222,10 +232,42 @@ const searchDocs = Effect.fn('docs.search')(function* (
 	};
 });
 
+/** Prefix the search result with why `akua docs <path>` searched instead of reading a page. */
+const searchInstead = (query: string, reason: string) =>
+	searchDocs(query).pipe(
+		Effect.map((envelope) => ({
+			...envelope,
+			observations: [reason, ...(envelope.observations ?? [])]
+		}))
+	);
+
+/**
+ * Read the page at `topic`, or search for it: a phrase is never a path, and
+ * a path the docs server has no page for is most likely a search term.
+ */
+const readOrSearch = (topic: string) =>
+	/\s/.test(topic.trim())
+		? searchInstead(topic, `"${topic.trim()}" is not a docs path; showing search results instead.`)
+		: readPage(topic.trim()).pipe(
+				Effect.catchTag('DocsPageMissing', ({ url }) =>
+					searchInstead(
+						topic,
+						`No docs page at ${url}; showing search results for "${topic.trim()}" instead.`
+					)
+				)
+			);
+
 export const docsCommand = Command.make(
 	'docs',
-	{ path: Argument.String('path').pipe(Argument.optional) },
-	({ path }) => respond(readPage(Option.getOrElse(path, () => 'llms.txt')))
+	{ topic: Argument.String('path').pipe(Argument.variadic()) },
+	({ topic }) =>
+		respond(
+			topic.length === 0
+				? readPage('llms.txt').pipe(
+						Effect.catchTag('DocsPageMissing', ({ url }) => Effect.fail(httpFailure(url, 404)))
+					)
+				: readOrSearch(topic.join(' '))
+		)
 ).pipe(
 	Command.withDescription(
 		'Search current documentation or read a page from https://docs.akua.dev (no sign-in).'

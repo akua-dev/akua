@@ -1,28 +1,14 @@
-import { Effect, FileSystem, Option, Path, Predicate } from "effect"
+import { Effect, FileSystem, Option, Predicate } from "effect"
 import { osMessage } from "../errors"
 import { Command, Flag } from "effect/cli"
 import { ExitCode, fail, usageFailure } from "../contract"
 import { OciRegistry } from "../oci"
 import { inspectTarball, type TarballInspection } from "../package-tar"
-import type { OptionInfo } from "../schemas"
 import { bareTree, RenderWorker } from "../worker"
 import type { VerbContext } from "./context"
-import { missingPackage, NOT_FOUND, readOptional } from "./files"
-import { reportable, verb } from "./report"
+import { NOT_FOUND } from "./files"
+import { localPackageMoved, reportable, verb } from "./report"
 import { emit, universal } from "./universal"
-
-const text = (path: string, options: ReadonlyArray<OptionInfo>) =>
-  [
-    path,
-    ...(options.length === 0 ? ["  (no options)"] : [
-      "  options:",
-      ...options.flatMap((option) => [
-        `    - ${option.name}${option.type === undefined ? "" : `: ${option.type}`}` +
-        `${option.default === undefined ? "" : ` = ${option.default}`}${option.required ? " [required]" : ""}`,
-        ...(option.help === undefined ? [] : [`        ${option.help}`])
-      ])
-    ])
-  ].join("\n")
 
 /** The tarball fields of an inspection, as `inspect --tarball` prints them. */
 export const tarballFields = ({ packageSource: _source, ...fields }: TarballInspection) => fields
@@ -40,13 +26,12 @@ export const tarballLines = (inspection: TarballInspection, manifestDigest?: str
   ...(inspection.vendored_deps.length === 0 ? [] : [`  vendored: ${inspection.vendored_deps.join(", ")}`])
 ]
 
-/** A Package's input surface, or a packed tarball's metadata; nothing runs. */
+/** A packed tarball's or a published Package's metadata and input schema; nothing runs. */
 export const inspect = (context: VerbContext) =>
   Command.make(
     "inspect",
     {
       ...universal,
-      packagePath: Flag.String("package").pipe(Flag.withDefault("./package.k"), Flag.withDescription("Path to the Package.k")),
       tarball: Flag.String("tarball").pipe(Flag.optional, Flag.withDescription("A packed `.tar.gz` (from `pack` / `pull`)")),
       oci: Flag.String("oci").pipe(
         Flag.optional,
@@ -56,6 +41,7 @@ export const inspect = (context: VerbContext) =>
     },
     verb(
       "akuapkg.inspect",
+      "reads",
       Effect.fnUntraced(function*(flags, mode) {
         if (Option.isSome(flags.oci)) {
           if (Option.isNone(flags.tag)) return yield* usageFailure("--oci needs --tag")
@@ -126,16 +112,7 @@ export const inspect = (context: VerbContext) =>
             () => [file, ...tarballLines(inspection)].join("\n")
           )
         }
-        const path = yield* Path.Path
-        const source = yield* readOptional(flags.packagePath)
-        if (Option.isNone(source)) return yield* missingPackage(flags.packagePath)
-        const options = yield* RenderWorker.pipe(
-          Effect.flatMap((worker) => worker.options({ filename: path.resolve(flags.packagePath), source: source.value })),
-          Effect.catchTag("RenderError", (error) => Effect.fail(fail("E_INSPECT_FAIL", error.message, ExitCode.userError))),
-          Effect.provide(context.services),
-          Effect.mapError((error) => error._tag === "CliFailure" ? error : reportable(error))
-        )
-        yield* emit(mode, { kind: "package", path: flags.packagePath, options }, () => text(flags.packagePath, options))
+        return yield* localPackageMoved(context.name)
       })
     )
-  ).pipe(Command.withDescription("Report a Package's input surface or tarball metadata"))
+  ).pipe(Command.withDescription("Report a packed tarball's or a published Package's metadata and input schema"))

@@ -327,6 +327,7 @@ const vendorAdd = (fetchers: FetchServices, cli: string) =>
     },
     verb(
       "akuapkg.vendor.add",
+      "plans",
       Effect.fnUntraced(function*(flags, mode) {
         const fs = yield* FileSystem.FileSystem
         const path = yield* Path.Path
@@ -466,6 +467,7 @@ const vendorCheck = (fetchers: FetchServices) =>
     { ...universal, workspace: workspaceFlag },
     verb(
       "akuapkg.vendor.check",
+      "reads",
       Effect.fnUntraced(function*(flags, mode) {
         const expected = yield* expectedTrees(flags.workspace).pipe(Effect.provide(fetchers))
         const onDisk = yield* scanVendorTree(flags.workspace, expected.names)
@@ -523,6 +525,7 @@ const vendorList = (fetchers: FetchServices) =>
     { ...universal, workspace: workspaceFlag },
     verb(
       "akuapkg.vendor.list",
+      "reads",
       Effect.fnUntraced(function*(flags, mode) {
         const expected = yield* expectedTrees(flags.workspace).pipe(Effect.provide(fetchers))
         const entries = yield* scanVendorTree(flags.workspace, expected.names)

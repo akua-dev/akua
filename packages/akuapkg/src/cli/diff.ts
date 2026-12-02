@@ -69,6 +69,7 @@ export const diff = () =>
     },
     verb(
       "akuapkg.diff",
+      "reads",
       Effect.fnUntraced(function*(flags, mode) {
         const path = yield* Path.Path
         const before = yield* collect(flags.before)

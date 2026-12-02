@@ -7,11 +7,7 @@ it.effect('generates every distribution manifest from the release build input', 
 		const fs = yield* FileSystem.FileSystem;
 		const version = yield* Config.String('AKUA_EXPECTED_RELEASE_VERSION');
 		const manifest = Schema.Struct({ version: Schema.Literal(version) });
-		for (const file of [
-			'packages/akuapkg/package.json',
-			'packages/cli/package.json',
-			'plugins/akuapkg/plugin.json'
-		]) {
+		for (const file of ['packages/akuapkg/package.json', 'packages/cli/package.json']) {
 			yield* Schema.decodeUnknownEffect(Schema.fromJsonString(manifest))(
 				yield* fs.readFileString(`bazel/release-manifests/${file}`)
 			);

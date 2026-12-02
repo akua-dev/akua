@@ -1,7 +1,7 @@
 import { Effect, FileSystem, Layer, Path } from "effect"
 import type { CompiledModule, Instance, Outcome } from "@akua-dev/wasm-sandbox"
 import { EngineError, GuestFailure, RenderError, WasmLoadError } from "./errors"
-import { type CommandRun, type EngineBudget, type MountedTree, type ReactorSpec, WasmHost } from "./host"
+import { type CommandRun, type EngineBudget, guestPanic, type MountedTree, type ReactorSpec, WasmHost } from "./host"
 import { NativeSandbox } from "./native"
 import type { Snapshot } from "./snapshot"
 
@@ -45,8 +45,9 @@ const KCL_PLUGIN_IMPORT = {
 
 type Failed = Exclude<Outcome, { _tag: "Ok" } | { _tag: "Exited" }>
 
-const guestFailure = (module: string, outcome: Failed) =>
-  new GuestFailure({ module, reason: outcome._tag, detail: outcome._tag === "Trap" ? outcome.message : "" })
+/** `panic`: what the guest reported on stderr before it aborted, which says more than the trap. */
+const guestFailure = (module: string, outcome: Failed, panic?: string) =>
+  new GuestFailure({ module, reason: outcome._tag, detail: outcome._tag === "Trap" ? panic ?? outcome.message : "" })
 
 /** Results of a call that must return normally; anything else is a typed failure. */
 const returned = Effect.fnUntraced(function*(module: string, outcome: Outcome) {
@@ -275,7 +276,7 @@ export const NativeWasmHost = (limits: SandboxLimits = DEFAULT_LIMITS) =>
                       stderr: instance.stderr()
                     }
                   default:
-                    return yield* guestFailure(name, outcome)
+                    return yield* guestFailure(name, outcome, guestPanic(instance.stderr()))
                 }
               }))
             }

@@ -3,7 +3,7 @@ import { Command, Flag } from "effect/cli"
 import { ExitCode, fail } from "../contract"
 import { mergeIntoLock } from "../lockfile"
 import type { VerbContext } from "./context"
-import { verb } from "./report"
+import { verb, writes } from "./report"
 import { emit, universal } from "./universal"
 import {
   generateCrds,
@@ -58,6 +58,7 @@ export const update = (context: VerbContext) =>
     },
     verb(
       "akuapkg.update",
+      writes,
       Effect.fnUntraced(function*(flags, mode) {
         const manifest = yield* loadManifestForLock(flags.workspace)
         if (Option.isSome(flags.dep) && manifest.dependencies?.[flags.dep.value] === undefined) {

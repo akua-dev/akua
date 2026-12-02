@@ -5,7 +5,7 @@ import { ExitCode, fail } from "../contract"
 import { OciRegistry } from "../oci"
 import { unpackTarball } from "../package-tar"
 import type { VerbContext } from "./context"
-import { verb } from "./report"
+import { verb, writes } from "./report"
 import { emit, universal } from "./universal"
 
 /** Fetch a published Package and unpack it: the inverse of `publish`. */
@@ -20,6 +20,7 @@ export const pull = (context: VerbContext) =>
     },
     verb(
       "akuapkg.pull",
+      writes,
       Effect.fnUntraced(function*(flags, mode) {
         const pulled = yield* OciRegistry.pipe(
           Effect.flatMap((registry) => registry.pullPackage({ reference: flags.ociRef, tag: flags.tag })),

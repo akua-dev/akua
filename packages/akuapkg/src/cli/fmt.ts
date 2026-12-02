@@ -19,6 +19,7 @@ export const fmt = (context: VerbContext) =>
     },
     verb(
       "akuapkg.fmt",
+      (flags) => !flags.check && !flags.stdout,
       Effect.fnUntraced(function*(flags, mode) {
         const fs = yield* FileSystem.FileSystem
         const original = yield* fs.readFileString(flags.packagePath).pipe(

@@ -82,6 +82,7 @@ export const tree = () =>
     },
     verb(
       "akuapkg.tree",
+      "reads",
       Effect.fnUntraced(function*(flags, mode) {
         const path = manifestPath(flags.workspace)
         const source = yield* readOptional(path)

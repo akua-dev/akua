@@ -1,0 +1,38 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "akua",
+  "description": "Deploy and run your software on Akua from your coding agent: the akua CLI workflow, skills for authoring Packages with akua pkg, and the Akua MCP server.",
+  "author": {
+    "name": "Akua",
+    "url": "https://akua.dev"
+  },
+  "homepage": "https://docs.akua.dev/agent-setup",
+  "repository": "https://github.com/akua-dev/akua",
+  "license": "Apache-2.0",
+  "keywords": [
+    "akua",
+    "deploy",
+    "kubernetes",
+    "cli",
+    "mcp",
+    "packages",
+    "kcl",
+    "helm"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Akua",
+        "shortDescription": "Deploy and run your software on Akua",
+        "developerName": "Akua",
+        "category": "Developer Tools",
+        "websiteURL": "https://akua.dev",
+        "defaultPrompt": [
+          "Use Akua to put this app online and give me its URL."
+        ],
+        "privacyPolicyURL": "https://akua.dev/legal/privacy-policy",
+        "termsOfServiceURL": "https://akua.dev/legal/terms-of-service"
+      }
+    }
+  }
+}

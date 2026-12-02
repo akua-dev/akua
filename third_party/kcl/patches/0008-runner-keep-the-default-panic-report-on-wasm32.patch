@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Robin=20Br=C3=A4mer?= <robin.braemer@web.de>
+Date: Tue, 1 Dec 2026 22:00:00 +0100
+Subject: [PATCH 8/8] runner: keep the default panic report on wasm32
+
+The wasm32 panic hook recorded the message in `KCL_RUNTIME_PANIC_RECORD`
+and printed nothing. wasm32 builds use panic=abort, so the instance traps
+right after the hook and the record is never read: an embedding host saw
+only `RuntimeError: unreachable`. Call the previous (default) hook after
+recording, so the panic message reaches stderr, where the host can report
+it.
+---
+diff --git a/crates/runner/src/runner.rs b/crates/runner/src/runner.rs
+index 5c57e0e..9a591d3 100644
+--- a/crates/runner/src/runner.rs
++++ b/crates/runner/src/runner.rs
+@@ -292,7 +292,11 @@ thread_local! {
+ 
+ #[cfg(target_arch = "wasm32")]
+ static ONCE_PANIC_HOOK: Lazy<()> = Lazy::new(|| {
+-    std::panic::set_hook(Box::new(|info: &std::panic::PanicHookInfo| {
++    // wasm32 builds use panic=abort: the instance traps right after this
++    // hook, so the record below is never read. Keep the previous (default)
++    // hook's report on stderr, the only place the message survives.
++    let previous = std::panic::take_hook();
++    std::panic::set_hook(Box::new(move |info: &std::panic::PanicHookInfo| {
+         KCL_RUNTIME_PANIC_RECORD.with(|record| {
+             let mut record = record.borrow_mut();
+             record.kcl_panic_info = true;
+@@ -310,7 +314,8 @@ static ONCE_PANIC_HOOK: Lazy<()> = Lazy::new(|| {
+                 record.rust_line = location.line() as i32;
+                 record.rust_col = location.column() as i32;
+             }
+-        })
++        });
++        previous(info);
+     }));
+ });
+ 

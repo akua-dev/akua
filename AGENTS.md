@@ -2,7 +2,7 @@
 
 This repository contains the `akua` CLI, the akuapkg package toolchain,
 its sandbox and engines, the cluster agent and its companion packages, and
-package-authoring agent skills.
+the Akua agent plugin.
 
 ## Route changes to their owner
 
@@ -13,7 +13,7 @@ package-authoring agent skills.
 | `crates/` | [Engine and sandbox map](crates/README.md); the package guide owns their sandbox invariants |
 | `packages/cluster-agent/` | [Install package of Akua's cluster agent](packages/cluster-agent/README.md) |
 | `packages/cloudflare-tunnel-connector/`, `packages/private-ingress-gateway/` | Their package READMEs |
-| `plugins/akuapkg/` | [Package-authoring skills](plugins/akuapkg/README.md) |
+| `plugins/`, `.claude-plugin/`, `.agents/plugins/` | [The Akua agent plugin and its marketplace](plugins/README.md) |
 | Format specs and examples | [docs/](docs/) and [examples/](examples/) |
 | Build and release | [Building](docs/building.md), [releasing](docs/releasing.md) |
 

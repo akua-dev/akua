@@ -57,7 +57,7 @@ git-ignored and imported by `.bazelrc`).
 | `crates/wasm-sandbox/` | The Wasmtime sandbox addon (napi-rs) and its build-time precompiler |
 | `crates/` | The KCL render worker (`akua-render-worker`, `akua-core`) and the Go Helm/Kustomize engines |
 | `packages/cli/` | The `akua` CLI |
-| `plugins/akuapkg/` | Portable agent skills for authoring Packages |
+| `plugins/akua/` | The Akua agent plugin: skills for the CLI and for authoring Packages, and the MCP server |
 
 npm packages come from `bun.lock` alone: `bazel/npm/bun_lock.bzl` downloads
 each tarball with the lock's integrity hash, applies `patchedDependencies` and

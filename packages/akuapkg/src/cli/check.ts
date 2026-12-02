@@ -1,11 +1,18 @@
-import { Effect, Option } from "effect"
+import { Effect, Option, Path, Schema } from "effect"
 import { Command, Flag } from "effect/cli"
-import { ExitCode, ExitWith } from "../contract"
+import {
+  ExitCode,
+  ExitWith,
+  INSTALL_PROVIDED_INPUTS,
+  INSTALL_PROVIDED_INPUTS_DOCS,
+  type InputContract
+} from "../contract"
 import { parseLock } from "../lockfile"
 import { parseManifest } from "../manifest"
 import type { LintIssue } from "../schemas"
+import { bareTree, RenderWorker } from "../worker"
 import type { VerbContext } from "./context"
-import { joinPath, lintWithDependencies, readOptional } from "./files"
+import { joinPath, readOptional } from "./files"
 import { reportable, verb } from "./report"
 import { emit, universal } from "./universal"
 
@@ -24,19 +31,109 @@ const failed = (name: CheckResult["name"], error: string, issues?: ReadonlyArray
   ...(issues === undefined || issues.length === 0 ? {} : { issues })
 })
 
-const text = (status: string, checks: ReadonlyArray<CheckResult>) =>
+/** The parts of an exported `Input` JSON Schema the input contract reads. */
+const ExportedInput = Schema.Struct({
+  properties: Schema.optionalKey(Schema.Record(
+    Schema.String,
+    Schema.Struct({ "x-ui": Schema.optionalKey(Schema.Struct({ sensitive: Schema.optionalKey(Schema.Unknown) })) })
+  ))
+})
+
+const contract = (
+  properties: Readonly<Record<string, { readonly "x-ui"?: { readonly sensitive?: unknown } }>>
+): InputContract => {
+  const declared = Object.keys(properties)
+  return {
+    declared,
+    sensitive: declared.filter((name) => properties[name]?.["x-ui"]?.sensitive === true),
+    install_provided: INSTALL_PROVIDED_INPUTS.filter((name) => declared.includes(name)),
+    docs: INSTALL_PROVIDED_INPUTS_DOCS
+  }
+}
+
+const unreadable = (error: string): InputContract => ({
+  declared: [],
+  sensitive: [],
+  install_provided: [],
+  docs: INSTALL_PROVIDED_INPUTS_DOCS,
+  error
+})
+
+const list = (names: ReadonlyArray<string>) => (names.length === 0 ? "none" : names.join(", "))
+
+const inputsText = (inputs: InputContract) =>
+  inputs.error !== undefined
+    ? [`  inputs: none (${inputs.error})`]
+    : [
+      `  inputs: ${list(inputs.declared)}`,
+      `    sensitive: ${list(inputs.sensitive)}`,
+      inputs.install_provided.length === 0
+        ? `    install-provided: none; declare any of ${INSTALL_PROVIDED_INPUTS.join(", ")} the Package needs, see ${inputs.docs}`
+        : `    install-provided: ${inputs.install_provided.join(", ")}; set by the install host, see ${inputs.docs}`
+    ]
+
+const location = (issue: LintIssue) =>
+  issue.file === undefined
+    ? ""
+    : issue.line === undefined
+    ? issue.file
+    : issue.column === undefined
+    ? `${issue.file}:${issue.line}`
+    : `${issue.file}:${issue.line}:${issue.column}`
+
+const issueText = (issue: LintIssue) => {
+  const at = location(issue)
+  return `      [${issue.level}] ${issue.code}: ${issue.message}${at === "" ? "" : `  at ${at}`}`
+}
+
+const text = (status: string, checks: ReadonlyArray<CheckResult>, inputs: InputContract | undefined) =>
   [
     ...checks.flatMap((check) => [
       `  ${check.ok ? "✓" : "✗"} ${check.name}${check.error === undefined ? "" : `: ${check.error}`}`,
-      ...(check.issues ?? []).map((issue) => `      [${issue.level}] ${issue.code}: ${issue.message}`)
+      ...(check.issues ?? []).map(issueText)
     ]),
+    ...(inputs === undefined ? [] : inputsText(inputs)),
     status
   ].join("\n")
 
 /**
- * The manifest, the lockfile and the Package, without running anything.
- * Unlike the previous release, the Package's imports resolve against its
- * dependencies (offline), so `import charts.<name>` no longer fails a check.
+ * Parse the Package with its imports resolved against its dependencies
+ * (offline; unresolvable ones are left out and their imports report as
+ * unresolved), then, when it parses, read its input contract from the
+ * exported `Input` schema. Nothing runs.
+ */
+const checkPackage = Effect.fnUntraced(function*(
+  request: { readonly workspace: string; readonly packagePath: string; readonly source: string }
+) {
+  const path = yield* Path.Path
+  const worker = yield* RenderWorker
+  const filename = path.basename(request.packagePath)
+  const files = new Map([[filename, new TextEncoder().encode(request.source)]])
+  return yield* Effect.scoped(Effect.gen(function*() {
+    const tree = yield* worker.prepare({ workspace: request.workspace, filename, files, options: { offline: true } })
+      .pipe(Effect.orElseSucceed(() => bareTree(filename, files)))
+    // Diagnostics name the absolute path.
+    const issues = yield* worker.lint({ tree, filename: path.resolve(request.packagePath) })
+    if (issues.length > 0) return { issues, inputs: undefined }
+    // A Package without an `Input` schema takes no inputs; `export` refuses it.
+    if (!/^schema\s+Input\b/m.test(request.source)) return { issues, inputs: contract({}) }
+    const inputs = yield* worker.exportSchema({ filename, tree, format: "json-schema" }).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(ExportedInput)),
+      Effect.map((schema) => contract(schema.properties ?? {})),
+      Effect.catchTags({
+        RenderError: (error) => Effect.succeed(unreadable(error.message)),
+        SchemaError: (error) => Effect.succeed(unreadable(error.message))
+      })
+    )
+    return { issues, inputs }
+  }))
+})
+
+/**
+ * The one fast local check: the manifest, the lockfile and the Package
+ * (KCL syntax and imports), and the Package's input contract, without
+ * running anything. The Package's imports resolve against its dependencies
+ * (offline), so `import charts.<name>` does not fail a check.
  */
 export const check = (context: VerbContext) =>
   Command.make(
@@ -51,6 +148,7 @@ export const check = (context: VerbContext) =>
     },
     verb(
       "akuapkg.check",
+      "reads",
       Effect.fnUntraced(function*(flags, mode) {
         const manifestPath = joinPath(flags.workspace, "akua.toml")
         const lockPath = joinPath(flags.workspace, "akua.lock")
@@ -59,6 +157,7 @@ export const check = (context: VerbContext) =>
         const lock = yield* readOptional(lockPath)
         const source = yield* readOptional(packagePath)
         const checks: Array<CheckResult> = []
+        let inputs: InputContract | undefined
         if (Option.isSome(manifest)) {
           checks.push(
             yield* parseManifest(manifest.value, manifestPath).pipe(
@@ -78,23 +177,25 @@ export const check = (context: VerbContext) =>
           )
         }
         if (Option.isSome(source)) {
-          checks.push(
-            yield* lintWithDependencies({ workspace: flags.workspace, packagePath, source: source.value }).pipe(
-              Effect.map((issues) =>
-                issues.length === 0 ? passed("package") : failed("package", `${issues.length} lint issue(s)`, issues)
-              ),
-              Effect.catchTag("RenderError", (error) => Effect.succeed(failed("package", error.message))),
-              Effect.provide(context.services),
-              Effect.mapError(reportable)
-            )
+          const result = yield* checkPackage({ workspace: flags.workspace, packagePath, source: source.value }).pipe(
+            Effect.map(({ issues, inputs }) => ({
+              check: issues.length === 0 ? passed("package") : failed("package", `${issues.length} lint issue(s)`, issues),
+              inputs
+            })),
+            Effect.catchTag("RenderError", (error) => Effect.succeed({ check: failed("package", error.message), inputs: undefined })),
+            Effect.provide(context.services),
+            Effect.mapError(reportable)
           )
+          checks.push(result.check)
+          inputs = result.inputs
         } else {
           checks.push(failed("package", `${packagePath} not found`))
         }
         const status = checks.every((check) => check.ok) ? "ok" : "fail"
-        yield* emit(mode, { status, checks }, () => text(status, checks))
+        yield* emit(mode, { status, checks, ...(inputs === undefined ? {} : { inputs }) }, () => text(status, checks, inputs))
         if (status === "fail") return yield* new ExitWith({ exitCode: ExitCode.userError })
       })
     )
-  ).pipe(Command.withDescription("Fast workspace check (parse + lint)"))
-
+  ).pipe(Command.withDescription(
+    "Fast local check: manifest, lockfile, KCL syntax and imports, and the Package's input contract (sensitive and install-provided inputs)"
+  ))

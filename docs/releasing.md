@@ -2,7 +2,7 @@
 
 `akua-dev/akua` releases the package toolchain `akuapkg` and the `akua` CLI together, on one version:
 
-- **Version.** `version.bzl` `AKUA_VERSION` is the release source of truth. Bazel generates executable entries and distribution npm, Cargo and plugin manifests from it (`//bazel:release_manifests`). Source workspace manifests and locks keep the fixed internal version `0.0.0-dev`; they do not change on a release. Released `akuapkg --version`, `akua --version` and `akua pkg version` all print the release version. Running the CLI directly from source reports the internal version.
+- **Version.** `version.bzl` `AKUA_VERSION` is the release source of truth. Bazel generates executable entries and distribution npm and Cargo manifests from it (`//bazel:release_manifests`). Source workspace manifests and locks keep the fixed internal version `0.0.0-dev`; they do not change on a release. Released `akuapkg --version`, `akua --version` and `akua pkg version` all print the release version. Running the CLI directly from source reports the internal version.
 - **Tag.** One lightweight `v<version>` tag per version.
 - **Release.** One GitHub Release per version, marked latest (the install scripts resolve `/releases/latest`), carrying both products' assets:
 
@@ -25,7 +25,7 @@ Canonical automation opens a patch-version-only change daily when public source 
 
 The release consumer downloads and verifies every published asset, renders the `akuapkg` and `akua` formulas from the verified Homebrew manifests, and non-force publishes the canonical tap source plus those formulas to `akua-dev/homebrew-tap`. Formula audits and install tests belong to canonical Bazel CI; the public tap does not run GitHub Actions or accept direct source changes.
 
-A required Main verification stage then checks the public tag, all twenty-six downloaded assets and hashes, both manifests' version, source and fixed projection provenance, and both formulas at the exact published tap commit. It installs and smokes the native CLI archive, including a real `akua pkg init`, `check`, `render` and `inspect` flow with pinned offline dependencies. A mismatch fails Main before delivery; verification is not a manual release step.
+A required Main verification stage then checks the public tag, all twenty-six downloaded assets and hashes, both manifests' version, source and fixed projection provenance, and both formulas at the exact published tap commit. It installs and smokes the native CLI archive, including a real `akua pkg init`, `check` and `render` flow with pinned offline dependencies. A mismatch fails Main before delivery; verification is not a manual release step.
 
 No new npm or container publication is part of this pipeline. The canonical repository consumes the source SDK and native build outputs directly; existing npm versions remain available.
 

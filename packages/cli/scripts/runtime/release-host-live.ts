@@ -530,7 +530,6 @@ const smokeReleaseArtifact = Effect.fn('smokeReleaseArtifact')(function* (input:
 			renderedFiles.length > 0,
 			`Installed ${target.id} package renderer returned no manifests`
 		);
-		yield* runCommand([executable, 'pkg', 'inspect', '--json'], pinnedCache, packageDirectory);
 	});
 	yield* smoke.pipe(
 		Effect.ensuring(

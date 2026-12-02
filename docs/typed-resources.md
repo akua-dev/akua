@@ -4,7 +4,7 @@ Every Package akuapkg scaffolds is typed against one Kubernetes version, and
 any CustomResourceDefinition you depend on becomes a typed schema too. A
 misspelled field, a wrong type, a missing required field, a value outside an
 enum or an API the pinned Kubernetes version does not serve fails
-`akuapkg render`, `check` or `lint` with the file and line, instead of
+`akuapkg render` or `check` with the file and line, instead of
 failing `kubectl apply` later, or silently doing nothing.
 
 This guide is for Package authors. It assumes you have `akuapkg` installed
@@ -35,15 +35,45 @@ schema Input:
     replicas: int = 2
     """Number of replicas."""
 
+    @ui(sensitive=True)
+    apiKey: str = ""
+    """API key, rendered into a Secret. Install forms hide sensitive inputs."""
+
+    # Install-provided inputs: an install host such as Akua sets these reserved
+    # fields and keeps them out of its form; a local render reads them from
+    # --inputs. Declare only the ones the Package uses; see
+    # docs/package-format.md#renderer-provided-inputs.
+    namespace: str = "default"
+    """Kubernetes namespace of the installation."""
+
+    release_name: str = "web"
+    """Release name unique to the installation."""
+
+    primary_url: str = ""
+    """Primary public URL including its path, or "" without a public route."""
+
     check:
         replicas >= 1, "replicas must be at least 1"
 
 input: Input = ctx.input()
 
-resources = [corev1.ConfigMap {
-    metadata.name = input.appName
-    data.replicas = str(input.replicas)
-}]
+_labels = {"app.kubernetes.io/instance" = input.release_name}
+
+resources = [
+    corev1.ConfigMap {
+        metadata.name = input.appName
+        metadata.namespace = input.namespace
+        metadata.labels = _labels
+        data.replicas = str(input.replicas)
+        data.APP_URL = input.primary_url
+    }
+    corev1.Secret {
+        metadata.name = "${input.appName}-credentials"
+        metadata.namespace = input.namespace
+        metadata.labels = _labels
+        stringData.API_KEY = input.apiKey
+    }
+]
 ```
 
 Add a CRD source. Here it is cert-manager's release asset; `add` downloads
@@ -145,8 +175,7 @@ error[E_RENDER_KCL]: kcl eval failed: EvaluationError
   |  attribute 'size' of WidgetSpec is required and can't be None or Undefined
 ```
 
-`akuapkg check` and `akuapkg lint` report the same errors without writing
-any output.
+`akuapkg check` reports the same errors without writing any output.
 
 ## Two kinds of schema dependencies
 
