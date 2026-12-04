@@ -143,10 +143,12 @@ const noEnvironment = ConfigProvider.fromEnvRecord({});
 layer(Layer.mergeAll(BunServices.layer, BunCrypto.layer))('config directory selection', (it) => {
 	const run = Effect.fn('configCommand')(function* (
 		argv: readonly string[],
-		env: Record<string, string>
+		env: Record<string, string>,
+		inputs?: Record<string, string>
 	) {
 		return yield* runFakeAkua(argv, {
 			env,
+			inputs,
 			tty: true,
 			api: () => ({ body: { user: { id: 'user_fixture', name: 'Fixture' } } })
 		});
@@ -226,10 +228,9 @@ layer(Layer.mergeAll(BunServices.layer, BunCrypto.layer))('config directory sele
 				expect(human.stdout).toContain(selectedPath);
 				expect(human.stdout).not.toContain('fixture-');
 
-				const login = yield* run(
-					['auth', 'login', '--token', 'fixture-new-token', '--json'],
-					environment
-				);
+				const login = yield* run(['auth', 'login', '--token-file', '-', '--json'], environment, {
+					'-': 'fixture-new-token'
+				});
 				expect(login.exitCode).toBe(0);
 				expect(JSON.parse(yield* fs.readFileString(selectedPath))).toEqual({
 					token: 'fixture-new-token',
@@ -413,8 +414,88 @@ layer(
 			expect(JSON.parse(version.stdout)).toEqual({
 				status: 'ok',
 				command: 'akua --version',
-				data: { version: VERSION }
+				data: { version: VERSION, contract: 'embedded' }
 			});
+		})
+	);
+
+	it.effect('documents the generated packages list command', () =>
+		Effect.gen(function* () {
+			const { stdout, exitCode } = yield* runFakeAkua(['packages', 'list', '--help']);
+			expect(exitCode).toBe(0);
+			expect(stdout).toContain('akua packages list');
+			expect(stdout).toContain('--limit');
+			expect(stdout).toContain('--cursor');
+			const group = yield* runFakeAkua(['packages', '--help']);
+			expect(group.stdout).toMatch(/\blist\b/u);
+		})
+	);
+
+	it.effect('lists workspace packages with their latest version in text and JSON', () =>
+		Effect.gen(function* () {
+			const body = {
+				data: [{ id: 'pkg_web', name: 'Web', latest_version: '1.2.3' }],
+				has_more: true,
+				next_cursor: 'after-web'
+			};
+			const options = {
+				env: { HOME: yield* temporaryHome, AKUA_API_TOKEN: 'fixture' },
+				api: () => ({ body }),
+				tty: true
+			};
+			const args = ['packages', 'list', '-w', 'ws_fixture', '--limit', '1'];
+			const text = yield* runFakeAkua(args, options);
+			expect(text.exitCode).toBe(0);
+			expect(text.stdout).toContain('LATEST VERSION');
+			expect(text.stdout).toMatch(/pkg_web\s+Web\s+1\.2\.3/u);
+			expect(text.stdout).toContain('--cursor after-web');
+			const json = yield* runFakeAkua([...args, '--cursor', 'previous', '--json'], options);
+			expect(JSON.parse(json.stdout)).toMatchObject({ status: 'ok', data: body });
+			expect(json.requests).toHaveLength(1);
+			expect(json.requests[0]).toMatchObject({
+				method: 'GET',
+				headers: { 'akua-context': 'ws_fixture' }
+			});
+			expect(json.requests[0]?.url.pathname).toBe('/v1/packages');
+			expect(json.requests[0]?.url.searchParams.get('limit')).toBe('1');
+			expect(json.requests[0]?.url.searchParams.get('cursor')).toBe('previous');
+		})
+	);
+
+	it.effect('rejects help for an unknown workspace subcommand', () =>
+		Effect.gen(function* () {
+			const human = yield* runAkua(['workspaces', 'delete', '--help', '--output', 'human']);
+			expect(human.exitCode).toBe(2);
+			const diagnostic = human.stderr + human.stdout;
+			expect(diagnostic).toContain('Unknown command for akua workspaces.');
+			expect(diagnostic).toContain('create');
+			expect(diagnostic).toContain('current');
+
+			const json = yield* runAkua(['-w', 'team', 'workspace', 'delete', '-h', '--json']);
+			expect(json.exitCode).toBe(2);
+			expect(JSON.parse(json.stdout)).toMatchObject({
+				error: {
+					type: 'usage_error',
+					code: 'AKUA_USAGE_ERROR',
+					message: expect.stringMatching(/Unknown command for akua workspaces\..*create.*current/)
+				}
+			});
+		})
+	);
+
+	it.effect('keeps group aliases, valid subcommands and positional help intact', () =>
+		Effect.gen(function* () {
+			const group = yield* runAkua(['workspaces', '--help']);
+			const alias = yield* runAkua(['workspace', '-w', 'team', '-h']);
+			expect(group.exitCode).toBe(0);
+			expect(alias.exitCode).toBe(0);
+			expect(alias.stdout).toBe(group.stdout);
+			const create = yield* runAkua(['workspaces', 'create', '--help']);
+			expect(create.exitCode).toBe(0);
+			expect(create.stdout).toContain('akua workspaces create');
+			const docs = yield* runAkua(['docs', 'quickstart', '--help']);
+			expect(docs.exitCode).toBe(0);
+			expect(docs.stdout).toContain('akua docs');
 		})
 	);
 
@@ -660,14 +741,17 @@ layer(
 			const fs = yield* FileSystem.FileSystem;
 			const home = yield* fs.makeTempDirectoryScoped();
 			const token = 'sk_akua_test_login';
-			const { stdout, exitCode } = yield* runAkua(['auth', 'login', '--token', token, '--json'], {
-				HOME: home
-			});
+			const file = path.join(home, 'token.txt');
+			yield* fs.writeFileString(file, ` \t${token}\r\n`);
+			const { stdout, stderr, exitCode } = yield* runAkua(
+				['auth', 'login', '--token-file', file, '--json'],
+				{ HOME: home }
+			);
 			const payload = JSON.parse(stdout);
 			const configPath = path.join(home, '.config', 'akua', 'config.json');
 
 			expect(exitCode).toBe(0);
-			expect(stdout).not.toContain(token);
+			expect(stdout + stderr).not.toContain('sk_akua_test_login');
 			expect(payload).toMatchObject({
 				status: 'ok',
 				command: 'akua auth login',
@@ -683,20 +767,41 @@ layer(
 		})
 	);
 
+	it.effect('auth login strips a UTF-8 BOM from a token file', () =>
+		Effect.gen(function* () {
+			const path = yield* Path.Path;
+			const fs = yield* FileSystem.FileSystem;
+			const home = yield* fs.makeTempDirectoryScoped();
+			const file = path.join(home, 'token.txt');
+			yield* fs.writeFileString(file, '\uFEFFsk_akua_bom\r\n');
+
+			const { exitCode } = yield* runAkua(['auth', 'login', '--token-file', file], { HOME: home });
+
+			expect(exitCode).toBe(0);
+			const configPath = path.join(home, '.config', 'akua', 'config.json');
+			expect(JSON.parse(yield* fs.readFileString(configPath))).toEqual({ token: 'sk_akua_bom' });
+		})
+	);
+
 	it.effect('auth login replaces an existing protected config file', () =>
 		Effect.gen(function* () {
 			const path = yield* Path.Path;
 			const fs = yield* FileSystem.FileSystem;
 			const home = yield* fs.makeTempDirectoryScoped();
 			const configPath = path.join(home, '.config', 'akua', 'config.json');
-			yield* runAkua(['auth', 'login', '--token', 'sk_akua_old', '--quiet'], {
-				HOME: home
-			});
+			yield* runAkua(
+				['auth', 'login', '--token-file', '-', '--quiet'],
+				{
+					HOME: home
+				},
+				'sk_akua_old'
+			);
 			yield* fs.chmod(configPath, 0o444);
 
 			const { stdout, exitCode } = yield* runAkua(
-				['auth', 'login', '--token', 'sk_akua_new', '--json'],
-				{ HOME: home }
+				['auth', 'login', '--token-file', '-', '--json'],
+				{ HOME: home },
+				'sk_akua_new'
 			);
 
 			expect(exitCode).toBe(0);
@@ -724,11 +829,16 @@ layer(
 				`${JSON.stringify({ profile: 'dev', endpoint: 'https://api.example.test', token: 'sk_akua_old' }, null, 2)}\n`
 			);
 
-			const { exitCode } = yield* runAkua(['auth', 'login', '--token', 'sk_akua_new', '--json'], {
-				HOME: home
-			});
+			const { stdout, stderr, exitCode } = yield* runAkua(
+				['auth', 'login', '--token-file', '-', '--json'],
+				{
+					HOME: home
+				},
+				'sk_akua_new\r\n'
+			);
 
 			expect(exitCode).toBe(0);
+			expect(stdout + stderr).not.toContain('sk_akua_new');
 			expect(JSON.parse(yield* fs.readFileString(configPath))).toEqual({
 				profile: 'dev',
 				endpoint: 'https://api.example.test',
@@ -1097,8 +1207,9 @@ layer(
 	it.effect('auth status gives AKUA_API_TOKEN precedence over stored tokens', () =>
 		Effect.gen(function* () {
 			const home = yield* temporaryHome;
-			yield* runFakeAkua(['auth', 'login', '--token', 'sk_akua_stored', '--quiet'], {
-				env: { HOME: home }
+			yield* runFakeAkua(['auth', 'login', '--token-file', '-', '--quiet'], {
+				env: { HOME: home },
+				inputs: { '-': 'sk_akua_stored' }
 			});
 			const { stdout, exitCode, requests } = yield* runFakeAkua(['auth', 'status', '--json'], {
 				env: { HOME: home, AKUA_API_TOKEN: 'sk_akua_env' },
@@ -1151,9 +1262,11 @@ layer(
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
 			const home = yield* fs.makeTempDirectoryScoped();
-			yield* runAkua(['auth', 'login', '--token', 'sk_akua_stored', '--quiet'], {
-				HOME: home
-			});
+			yield* runAkua(
+				['auth', 'login', '--token-file', '-', '--quiet'],
+				{ HOME: home },
+				'sk_akua_stored'
+			);
 			const { stdout, exitCode } = yield* runAkua(['auth', 'logout', '--json'], {
 				HOME: home,
 				AKUA_API_TOKEN: 'sk_akua_env'
@@ -1227,9 +1340,11 @@ layer(
 			const fs = yield* FileSystem.FileSystem;
 			const home = yield* fs.makeTempDirectoryScoped();
 			const configPath = path.join(home, '.config', 'akua', 'config.json');
-			yield* runAkua(['auth', 'login', '--token', 'sk_akua_stored', '--quiet'], {
-				HOME: home
-			});
+			yield* runAkua(
+				['auth', 'login', '--token-file', '-', '--quiet'],
+				{ HOME: home },
+				'sk_akua_stored'
+			);
 			yield* fs.writeFileString(configPath, '{not json\n');
 
 			const { stdout, exitCode } = yield* runAkua(['auth', 'status', '--json'], {
@@ -1254,9 +1369,11 @@ layer(
 			const fs = yield* FileSystem.FileSystem;
 			const home = yield* fs.makeTempDirectoryScoped();
 			const configPath = path.join(home, '.config', 'akua', 'config.json');
-			yield* runAkua(['auth', 'login', '--token', 'sk_akua_stored', '--quiet'], {
-				HOME: home
-			});
+			yield* runAkua(
+				['auth', 'login', '--token-file', '-', '--quiet'],
+				{ HOME: home },
+				'sk_akua_stored'
+			);
 			yield* fs.writeFileString(configPath, '{not json\n');
 
 			const { stdout, exitCode } = yield* runAkua(['auth', 'logout', '--json'], {
@@ -1287,15 +1404,22 @@ layer(
 		Effect.gen(function* () {
 			const fs = yield* FileSystem.FileSystem;
 			const home = yield* fs.makeTempDirectoryScoped();
-			const missingValue = yield* runAkua(['auth', 'login', '--token', '--json'], { HOME: home });
+			const missingValue = yield* runAkua(['auth', 'login', '--token-file', '--json'], {
+				HOME: home
+			});
 			expect(missingValue.exitCode).toBe(2);
 			expect(JSON.parse(missingValue.stdout)).toMatchObject({
 				error: {
-					message: 'Missing value for flag --token. Expected: string'
+					message: 'Missing value for flag --token-file. Expected: string'
 				}
 			});
 
 			const tokenLikePositional = 'sk_akua_secret_positional';
+			for (const flags of [['--token', tokenLikePositional], [`--token=${tokenLikePositional}`]]) {
+				const rejected = yield* runAkua(['auth', 'login', ...flags, '--json'], { HOME: home });
+				expect(rejected.exitCode).toBe(2);
+				expect(rejected.stdout + rejected.stderr).not.toContain(tokenLikePositional);
+			}
 			const positional = yield* runAkua(['auth', 'login', tokenLikePositional, '--json'], {
 				HOME: home
 			});

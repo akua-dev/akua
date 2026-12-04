@@ -12,6 +12,10 @@ export const render = (context: VerbContext) =>
     "render",
     {
       ...universal,
+      asInstall: Flag.Boolean("as-install").pipe(
+        Flag.withDefault(false),
+        Flag.withDescription("Render through the Install wrapper with local reserved inputs and sensitive markers")
+      ),
       packagePath: Flag.String("package").pipe(Flag.withDefault("./package.k"), Flag.withDescription("Path to the Package.k")),
       inputs: Flag.String("inputs").pipe(
         Flag.optional,
@@ -56,6 +60,7 @@ export const render = (context: VerbContext) =>
         const fs = yield* FileSystem.FileSystem
         // Provided here, not around the command: only a render loads the addon.
         const rendered = yield* renderPackage({
+          asInstall: flags.asInstall,
           packagePath: flags.packagePath,
           inputsPath: flags.inputs,
           out: flags.out,

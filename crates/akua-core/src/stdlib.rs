@@ -17,6 +17,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::values_schema::GeneratedKcl;
+
 const CTX_K: &str = include_str!("../stdlib/akua/ctx.k");
 const HELM_K: &str = include_str!("../stdlib/akua/helm.k");
 const KUSTOMIZE_K: &str = include_str!("../stdlib/akua/kustomize.k");
@@ -151,7 +153,7 @@ pub fn materialize_charts(
             name,
             &crate::values_schema::kcl_string_literal(&chart.abs_path.to_string_lossy()),
             &chart.sha256,
-            values_schema.as_deref(),
+            values_schema.as_ref(),
         );
         // On-disk module name = the `import charts.<ident>` alias the
         // user writes. Hyphenated dep keys (`cnpg-operator`) become
@@ -179,7 +181,7 @@ fn build_chart_module(
     dep_name: &str,
     path_literal: &str,
     digest: &str,
-    values_schema_src: Option<&str>,
+    values_schema: Option<&GeneratedKcl>,
 ) -> String {
     let mut body = format!(
         "# Auto-generated per-render from akua.toml dep `{dep_name}`.\n\
@@ -192,32 +194,20 @@ fn build_chart_module(
          sha256: str = \"{digest}\"\n\
          \n"
     );
-    let values_type = if let Some(schema) = values_schema_src {
+    if let Some(schema) = values_schema {
         body.push_str("# Typed Values schema, generated from values.schema.json.\n");
-        body.push_str(schema);
+        body.push_str(&schema.source);
         body.push('\n');
-        "Values"
-    } else {
-        // No schema — accept any dict at the callsite. Keeps the
-        // API shape consistent with typed-Values charts.
-        "{str:}"
-    };
-    // Convenience wrapper: pre-fills `chart = path` so the callsite
-    // is the values the author actually cares about. Single-argument
-    // Options-schema-style call form (matches `akua.helm.template`) —
-    // KCL's lambda parser is happiest when the parameter is a named
-    // schema rather than a dict-with-defaults.
-    let has_typed_values = values_type == "Values";
-    let opts_default = if has_typed_values { "" } else { " = {}" };
-    let lambda_default = if has_typed_values {
-        ""
-    } else {
-        " = TemplateOpts {}"
+    }
+    let (values_field, lambda_default) = match values_schema {
+        Some(schema) if schema.inferred => ("{str:} | Values = {}", " = TemplateOpts {}"),
+        Some(_) => ("Values", ""),
+        None => ("{str:} = {}", " = TemplateOpts {}"),
     };
     body.push_str(&format!(
-        "schema TemplateOpts:\n    values: {values_type}{opts_default}\n    release: str = \"release\"\n    namespace: str = \"default\"\n\n"
+        "schema TemplateOpts:\n    values: {values_field}\n    release: str = \"release\"\n    namespace: str = \"default\"\n\n"
     ));
-    if has_typed_values {
+    if values_schema.is_some() {
         body.push_str(&format!(
             "template = lambda opts: TemplateOpts{lambda_default} -> [{{str:}}] {{\n    _flat = {{**opts.values}}\n    _helm.template(_helm.Template {{\n        chart = path\n        values = _flat\n        release = opts.release\n        namespace = opts.namespace\n    }})\n}}\n",
         ));
@@ -235,11 +225,11 @@ fn build_chart_module(
 /// errors, not prose) then falls back to `None`, so the render still
 /// proceeds with an untyped `{str:}` values shape instead of
 /// mysteriously crashing.
-fn load_values_schema(chart_dir: &std::path::Path) -> Option<String> {
+fn load_values_schema(chart_dir: &std::path::Path) -> Option<GeneratedKcl> {
     let schema_path = chart_dir.join("values.schema.json");
     let bytes = std::fs::read(&schema_path).ok()?;
     match crate::values_schema::generate_from_bytes(&bytes) {
-        Ok(gen) if !gen.source.is_empty() => Some(gen.source),
+        Ok(gen) if !gen.source.is_empty() => Some(gen),
         Ok(_) => None, // non-object root; generator returns empty
         Err(e) => {
             eprintln!(

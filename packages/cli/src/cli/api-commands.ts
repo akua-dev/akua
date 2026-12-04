@@ -1,4 +1,4 @@
-import { Effect, Option, Predicate, Redacted, Schema, Stream } from 'effect';
+import { Effect, Option, Predicate, Schema, Stream } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import type { HttpClient } from 'effect/http';
 
@@ -11,12 +11,18 @@ import {
 	CONTEXT_HEADER,
 	findOperation,
 	OUTPUT_FILE_FLAG,
-	SECRET_FILE_SUFFIX,
+	inputFlagName,
 	type InputFlag,
 	type OperationInputs,
 	partitionOf
 } from '../api/inputs';
-import { asJsonRecord, decodeJsonText, type JsonRecord, JsonText } from '../api/json';
+import {
+	asJsonRecord,
+	decodeJsonText,
+	decodeJsonTextOption,
+	type JsonRecord,
+	JsonText
+} from '../api/json';
 import { decodeRequest } from '../api/request';
 import type { CliFailure } from '../runtime/effect-runtime';
 import { AkuaCliError, type NextStep } from '../runtime/errors';
@@ -80,16 +86,6 @@ export function operationInputCommand(context: OperationCommandContext) {
 			)
 		),
 		flags: context.inputs.flags.map(flagParameter),
-		secretFiles: context.inputs.flags
-			.filter((flag) => flag.secret)
-			.map((flag) =>
-				Flag.String(`${flag.name}${SECRET_FILE_SUFFIX}`).pipe(
-					Flag.optional,
-					Flag.withDescription(
-						`Read --${flag.name} from a file, or - for stdin, so it stays out of shell history`
-					)
-				)
-			),
 		input: Flag.String('input').pipe(
 			Flag.optional,
 			Flag.withDescription(
@@ -122,7 +118,7 @@ function operationCommand(contract: ApiContract, operation: ApiOperation) {
 	const context = operationContext(contract, operation);
 	return operationInputCommand(context).pipe(
 		Command.withHandler(
-			Effect.fn(function* ({ args, flags, secretFiles, input, ...files }) {
+			Effect.fn(function* ({ args, flags, input, ...files }) {
 				const global = yield* akua;
 				yield* respond(
 					runOperation(
@@ -130,7 +126,6 @@ function operationCommand(contract: ApiContract, operation: ApiOperation) {
 						{
 							args,
 							flags,
-							secretFiles,
 							input,
 							bodyFile: files.bodyFile ?? Option.none(),
 							outputFile: files.outputFile ?? Option.none()
@@ -145,24 +140,23 @@ function operationCommand(contract: ApiContract, operation: ApiOperation) {
 	);
 }
 
-type ParsedFlag = Schema.Json | Redacted.Redacted;
-
-function flagParameter(flag: InputFlag): Flag.Flag<Option.Option<ParsedFlag>> {
+function flagParameter(flag: InputFlag): Flag.Flag<Option.Option<Schema.Json>> {
+	if (flag.secret) {
+		return Flag.String(inputFlagName(flag)).pipe(
+			Flag.optional,
+			Flag.withDescription(
+				`Read ${fieldLabel(flag.key)} from a file, or - for stdin${flag.kind._tag === 'Json' ? '; must be JSON' : ''}${flag.required ? ' (required)' : ''}`
+			)
+		);
+	}
 	const description = [
 		(flag.target === 'body' ? firstSentence(flag.description) : flag.description) ??
 			fieldLabel(flag.key),
-		flag.required
-			? flag.secret
-				? `(required, or --${flag.name}${SECRET_FILE_SUFFIX})`
-				: '(required)'
-			: '',
+		flag.required ? '(required)' : '',
 		flag.kind._tag === 'Json' ? '(JSON)' : ''
 	]
 		.filter((part) => part !== '')
 		.join(' ');
-	if (flag.secret) {
-		return Flag.Redacted(flag.name).pipe(Flag.optional, Flag.withDescription(description));
-	}
 	const base = (): Flag.Flag<Schema.Json> => {
 		switch (flag.kind._tag) {
 			case 'String':
@@ -198,19 +192,13 @@ function firstSentence(text: string | undefined): string | undefined {
 
 interface ParsedInputs {
 	readonly args: ReadonlyArray<Option.Option<string>>;
-	readonly flags: ReadonlyArray<Option.Option<ParsedFlag>>;
-	/** `--<secret>-file` values, in the order of the secret flags. */
-	readonly secretFiles: ReadonlyArray<Option.Option<string>>;
+	readonly flags: ReadonlyArray<Option.Option<Schema.Json>>;
 	readonly input: Option.Option<string>;
 	/** `--body-file`, for operations that upload raw bytes. */
 	readonly bodyFile: Option.Option<string>;
 	/** `--output-file`, for operations that download raw bytes. */
 	readonly outputFile: Option.Option<string>;
 }
-
-type ResolvedInputs = Omit<ParsedInputs, 'flags'> & {
-	readonly flags: ReadonlyArray<Option.Option<Schema.Json>>;
-};
 
 const runOperation = Effect.fnUntraced(function* (
 	context: OperationCommandContext,
@@ -226,7 +214,12 @@ const runOperation = Effect.fnUntraced(function* (
 	const upload = yield* readUpload(context.operation, parsed).pipe(
 		Effect.mapError(toCliFailure(context))
 	);
-	const request = yield* decodeRequest(context.contract, context.operation, envelope).pipe(
+	const request = yield* decodeRequest(
+		context.contract,
+		context.operation,
+		envelope,
+		context.inputs.flags
+	).pipe(
 		Effect.catch((failure) =>
 			diagnoseContractFailure(failureContext, envelope, failure).pipe(Effect.flatMap(Effect.fail))
 		)
@@ -331,10 +324,6 @@ const readUpload = Effect.fnUntraced(function* (operation: ApiOperation, parsed:
 			? yield* issue(`Expected the file to send: --${BODY_FILE_FLAG} <path>, or - for stdin`)
 			: undefined;
 	}
-	const stdinSources = [parsed.input, parsed.bodyFile, ...parsed.secretFiles].filter(
-		(source) => Option.isSome(source) && source.value === '-'
-	).length;
-	if (stdinSources > 1) return yield* issue('stdin (-) can be used by only one input source');
 	return yield* (yield* PublicInput).readBytes(parsed.bodyFile.value).pipe(
 		Effect.mapError(
 			(cause) =>
@@ -383,24 +372,24 @@ const prepareRequest = Effect.fnUntraced(function* (
 	};
 });
 
-/**
- * Secret flags take their value from `--<name>-file` (a path, or `-` for
- * stdin) when given; a secret typed on the command line still works but
- * warns, because shell history and the process list keep it.
- */
+/** Resolve secret file paths before applying flags over the request envelope. */
 const resolveSecretFlags = Effect.fnUntraced(function* (
 	context: OperationCommandContext,
 	parsed: ParsedInputs
 ) {
 	const { operation, inputs } = context;
-	const console = yield* Console;
-	const flags = parsed.flags.map((flag) =>
-		Option.map(flag, (value) => (Redacted.isRedacted(value) ? Redacted.value(value) : value))
-	);
-	const secretFlags = inputs.flags.filter((flag) => flag.secret);
-	const stdinSources =
-		parsed.secretFiles.filter((file) => Option.isSome(file) && file.value === '-').length +
-		(Option.isSome(parsed.input) && parsed.input.value === '-' ? 1 : 0);
+	const flags = [...parsed.flags];
+	const secretFiles = inputs.flags.flatMap((flag, index) => {
+		const source = flags[index];
+		return flag.secret && source && Option.isSome(source) && Predicate.isString(source.value)
+			? [{ flag, index, source: source.value }]
+			: [];
+	});
+	const stdinSources = [
+		...Option.toArray(parsed.input),
+		...Option.toArray(parsed.bodyFile),
+		...secretFiles.map(({ source }) => source)
+	].filter((source) => source === '-').length;
 	if (stdinSources > 1) {
 		return yield* new OperationFailure({
 			operationId: operation.id,
@@ -408,37 +397,9 @@ const resolveSecretFlags = Effect.fnUntraced(function* (
 			issues: [{ path: [], message: 'stdin (-) can be used by only one input source' }]
 		});
 	}
-	for (const [position, flag] of secretFlags.entries()) {
-		const index = inputs.flags.indexOf(flag);
-		const direct = flags[index] ?? Option.none();
-		const file = parsed.secretFiles[position] ?? Option.none();
-		const fileFlag = `--${flag.name}${SECRET_FILE_SUFFIX}`;
-		const issue = (message: string, cause?: unknown) =>
-			new OperationFailure({
-				cause,
-				operationId: operation.id,
-				reason: 'input',
-				issues: [{ path: [partitionOf(flag.target), flag.key], message }]
-			});
-		if (Option.isNone(file)) {
-			if (Option.isSome(direct)) {
-				if (flag.kind._tag === 'Json' && Predicate.isString(direct.value)) {
-					flags[index] = Option.some(
-						yield* decodeJsonText(direct.value).pipe(
-							Effect.mapError((cause) => issue('Expected a JSON value', cause))
-						)
-					);
-				}
-				yield* console.writeStderr(
-					`Warning: --${flag.name} keeps the secret in your shell history and the process list. Pass it with ${fileFlag} <path>, or ${fileFlag} - to read stdin.\n`
-				);
-			}
-			continue;
-		}
-		if (Option.isSome(direct)) {
-			return yield* issue(`Use --${flag.name} or ${fileFlag}, not both`);
-		}
-		const text = yield* (yield* PublicInput).read(file.value).pipe(
+	for (const { flag, index, source } of secretFiles) {
+		const fileFlag = `--${inputFlagName(flag)}`;
+		const bytes = yield* (yield* PublicInput).readBytes(source).pipe(
 			Effect.mapError(
 				(cause) =>
 					new OperationFailure({
@@ -449,14 +410,29 @@ const resolveSecretFlags = Effect.fnUntraced(function* (
 					})
 			)
 		);
-		const value = text.replace(/\r?\n$/, '');
-		flags[index] = Option.some(
-			flag.kind._tag === 'Json'
-				? yield* decodeJsonText(value).pipe(
-						Effect.mapError((cause) => issue('Expected a JSON value', cause))
-					)
-				: value
-		);
+		const text = yield* Effect.try({
+			try: () =>
+				new TextDecoder('utf-8', { fatal: true, ignoreBOM: flag.kind._tag !== 'Json' }).decode(
+					bytes
+				),
+			catch: (cause) =>
+				new OperationFailure({
+					cause,
+					operationId: operation.id,
+					reason: 'input',
+					issues: [{ path: [partitionOf(flag.target), flag.key], message: 'Expected UTF-8 text' }]
+				})
+		});
+		// JSON parse errors can quote the secret. Report only the field and expectation.
+		const value = flag.kind._tag === 'Json' ? decodeJsonTextOption(text) : Option.some(text);
+		if (Option.isNone(value)) {
+			return yield* new OperationFailure({
+				operationId: operation.id,
+				reason: 'input',
+				issues: [{ path: [partitionOf(flag.target), flag.key], message: 'Expected a JSON value' }]
+			});
+		}
+		flags[index] = value;
 	}
 	return flags;
 });
@@ -495,7 +471,7 @@ function applyInputs(
 	operation: ApiOperation,
 	inputs: OperationInputs,
 	base: JsonRecord,
-	parsed: ResolvedInputs
+	parsed: ParsedInputs
 ): Effect.Effect<JsonRecord, OperationFailure> {
 	const assignments: Assignment[] = [
 		...inputs.arguments.flatMap((argument, index) =>

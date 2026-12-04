@@ -3,6 +3,7 @@
 exports_files([
     "BUILD.bazel",
     "Cargo.toml",
+    "tests/fixtures/minecraft-5.4.1/values.schema.json",
 ])
 
 # Build scripts and declarations are optional across the pinned crate inputs.
@@ -36,6 +37,7 @@ filegroup(
     srcs = glob([
         "stdlib/**/*.k",
         "tests/fixtures/helm-multidoc.yaml",
+        "tests/fixtures/minecraft-5.4.1/values.schema.json",
     ]),
     visibility = ["//visibility:public"],
 )

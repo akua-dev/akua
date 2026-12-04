@@ -1,7 +1,13 @@
 import { Result, type Schema } from 'effect';
 
 import type { ApiContract, ApiOperation } from '../api/contract';
-import { commandPath, type InputFlag, type OperationInputs, operationInputs } from '../api/inputs';
+import {
+	commandPath,
+	type InputFlag,
+	type OperationInputs,
+	operationInputs,
+	inputFlagName
+} from '../api/inputs';
 import type { NextStep } from '../runtime/errors';
 
 /** Everything a generated command needs to explain itself in help and errors. */
@@ -17,8 +23,6 @@ export interface OperationCommandContext {
 	readonly workspaceMissing?: boolean;
 }
 
-const NO_INPUTS: OperationInputs = { arguments: [], flags: [], context: false };
-
 export function operationContext(
 	contract: ApiContract,
 	operation: ApiOperation
@@ -28,7 +32,7 @@ export function operationContext(
 		contract,
 		operation,
 		// The generator proves every operation maps to inputs; see verifyContract.
-		inputs: Result.getOrElse(operationInputs(contract, operation), () => NO_INPUTS),
+		inputs: Result.getOrThrow(operationInputs(contract, operation)),
 		resource,
 		action,
 		command: `akua ${resource} ${action}`
@@ -43,13 +47,14 @@ export function commandExamples(context: OperationCommandContext): NextStep[] {
 		...context.inputs.arguments.map((argument) => `<${argument.name}>`),
 		...context.inputs.flags
 			.filter((flag) => flag.required || (flag.target === 'body' && flag.key in body))
-			.map(
-				(flag) =>
-					`--${flag.name} ${
-						!flag.required && flag.kind._tag === 'Json' && flag.target === 'body'
-							? `'${JSON.stringify(body[flag.key])}'`
-							: placeholder(flag)
-					}`
+			.map((flag) =>
+				flag.secret
+					? `--${inputFlagName(flag)} <path>`
+					: `--${flag.name} ${
+							!flag.required && flag.kind._tag === 'Json' && flag.target === 'body'
+								? `'${JSON.stringify(body[flag.key])}'`
+								: placeholder(flag)
+						}`
 			)
 	].join(' ');
 	return [

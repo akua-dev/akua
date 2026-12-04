@@ -75,7 +75,7 @@ That's it. akua does **not** specify `App`, `Environment`, `Cluster`, `Secret`, 
 ## Quality gates
 
 ```sh
-akuapkg check          # manifest, lockfile, package.k parse and imports, input contract; no execution
+akuapkg check          # manifest, lockfile, imports, input contract and offline Install render
 akuapkg fmt --check    # fail CI if any file needs formatting
 akuapkg lock --check   # akua.lock and .akua/crds/ match akua.toml
 akuapkg test --golden  # test_*.k assertions + golden snapshots

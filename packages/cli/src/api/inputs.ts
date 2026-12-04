@@ -45,14 +45,14 @@ export interface InputFlag {
 	readonly required: boolean;
 	/**
 	 * The field is (or contains) secret material (`format: password`). Its
-	 * value is also accepted from a file or stdin via `--<name>-file`.
+	 * flag reads from a file or stdin via `--<name>-file`.
 	 */
 	readonly secret: boolean;
 	readonly description?: string;
 }
 
-/** Suffix of the flag that reads a secret flag's value from a file or stdin. */
-export const SECRET_FILE_SUFFIX = '-file';
+/** Name shown in help, examples and diagnostics. */
+export const inputFlagName = (flag: InputFlag) => (flag.secret ? `${flag.name}-file` : flag.name);
 
 /** Header the public API reads the workspace (or other scope) context from. */
 export const CONTEXT_HEADER = 'akua-context';
@@ -152,7 +152,7 @@ export function operationInputs(
 		flags.push({ ...candidate, name });
 	}
 	for (const flag of flags.filter((candidate) => candidate.secret)) {
-		const fileFlag = `${flag.name}${SECRET_FILE_SUFFIX}`;
+		const fileFlag = inputFlagName(flag);
 		if (RESERVED_FLAG_NAMES.has(fileFlag) || taken.has(fileFlag)) {
 			return Result.fail(
 				`${operation.id}: secret flag --${flag.name} needs the already used --${fileFlag}`
@@ -229,10 +229,14 @@ export function isSecret(
 	if (resolved.format === 'password') return true;
 	const nested = [
 		...(unionBranches(resolved) ?? []),
-		...(Predicate.isObject(resolved.properties)
-			? Object.values(resolved.properties).filter(Predicate.isObject)
-			: []),
-		...(Predicate.isObject(resolved.items) ? [resolved.items] : [])
+		...[resolved.properties, resolved.patternProperties]
+			.filter(Predicate.isObject)
+			.flatMap((properties) => Object.values(properties).filter(Predicate.isObject)),
+		...[resolved.items, resolved.additionalProperties].filter(Predicate.isObject),
+		...[resolved.allOf, resolved.prefixItems]
+			.filter(Array.isArray)
+			.flat()
+			.filter(Predicate.isObject)
 	];
 	return nested.some((child) => isSecret(contract, child, seen));
 }

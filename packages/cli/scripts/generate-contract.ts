@@ -188,7 +188,7 @@ export const buildContract = Effect.fn('buildContract')(function* (
  * error envelope import into Effect schemas, and every operation maps to
  * collision-free command inputs.
  */
-const verifyContract = Effect.fn('verifyContract')(function* (contract: ApiContract) {
+export const verifyContract = Effect.fn('verifyContract')(function* (contract: ApiContract) {
 	for (const operation of contract.operations) {
 		yield* importSchema(operation.id, requestDocument(contract, operation));
 		const inputs = operationInputs(contract, operation);

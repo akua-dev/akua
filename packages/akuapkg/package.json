@@ -14,6 +14,7 @@
 		"./contract": "./src/contract.ts",
 		"./process": "./src/process.ts",
 		"./render": "./src/render.ts",
+		"./install-wrapper": "./src/install-wrapper.ts",
 		"./snapshot-render": "./src/snapshot-render.ts",
 		"./memory-fs": "./src/memory-fs.ts",
 		"./archive": "./src/archive.ts",

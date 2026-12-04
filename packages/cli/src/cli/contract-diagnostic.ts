@@ -1,12 +1,11 @@
-import { Effect, Option, Predicate, Schema } from 'effect';
+import { Effect, Option, Schema } from 'effect';
 import { constant as discardError } from 'effect/Function';
-import { HttpClient } from 'effect/http';
+import { CommandSpec, type CliError, type Command } from 'effect/cli';
 
-import { buildContract, OpenApiDocument } from '../../scripts/generate-contract';
-import { DEFAULT_API_URL } from '../api/client';
+import { DiagnosticContract, sameContract } from './live-contract';
+import type { ApiContract } from '../api/contract';
 import { decodeApiErrorBody, type OperationFailure } from '../api/failure';
 import { decodeRequest } from '../api/request';
-import { optionalEnv } from '../runtime/credentials';
 import { AkuaCliError } from '../runtime/errors';
 import type { OperationCommandContext } from './operation-context';
 import { operationError } from './operation-errors';
@@ -22,7 +21,49 @@ export const diagnoseContractFailure = Effect.fnUntraced(function* (
 ) {
 	const error = operationError(failure, context);
 	if (!isContractFailure(failure)) return error;
-	const mismatch = yield* newerContractAccepts(context, input, failure).pipe(
+	return yield* diagnoseAgainstLive(error, (live) =>
+		newerContractAccepts(live, context, input, failure)
+	);
+});
+
+export const diagnoseUsageFailure = Effect.fnUntraced(function* (
+	error: AkuaCliError,
+	failure: CliError.CliError,
+	tree: (api: ApiContract) => Command.Command.Any
+) {
+	if (failure._tag !== 'ShowHelp') return error;
+	const issues = failure.errors.filter(
+		(issue) => issue._tag === 'UnknownSubcommand' || issue._tag === 'UnrecognizedOption'
+	);
+	if (!issues.length) return error;
+	return yield* diagnoseAgainstLive(error, (live) =>
+		Effect.sync(() => {
+			const command = tree(live);
+			return issues.some((issue) => {
+				const path = issue._tag === 'UnknownSubcommand' ? issue.parent : issue.command;
+				const spec = CommandSpec.resolve(command, path ?? failure.commandPath);
+				return Option.exists(spec, ({ flags, subcommands }) =>
+					issue._tag === 'UnknownSubcommand'
+						? subcommands.some(
+								(sub) => sub.name === issue.subcommand || sub.alias === issue.subcommand
+							)
+						: flags.some(
+								(flag) =>
+									issue.option === `--${flag.name}` ||
+									(flag.negation !== undefined && issue.option === `--${flag.negation}`)
+							)
+				);
+			});
+		})
+	);
+});
+
+const diagnoseAgainstLive = Effect.fnUntraced(function* <E>(
+	error: AkuaCliError,
+	accepts: (live: ApiContract) => Effect.Effect<boolean, E>
+) {
+	const mismatch = yield* (yield* DiagnosticContract).pipe(
+		Effect.flatMap(Option.match({ onSome: accepts, onNone: () => Effect.succeed(false) })),
 		Effect.timeoutOption('2 seconds'),
 		// Discovery is optional: network, decoding, or future-schema failures must not hide the error.
 		Effect.catchCause(discardError(Effect.succeedNone))
@@ -46,22 +87,14 @@ export const diagnoseContractFailure = Effect.fnUntraced(function* (
 });
 
 const newerContractAccepts = Effect.fnUntraced(function* (
+	live: ApiContract,
 	context: OperationCommandContext,
 	input: unknown,
 	failure: OperationFailure
 ) {
-	const baseUrl = Option.getOrElse(yield* optionalEnv('AKUA_API_URL'), () => DEFAULT_API_URL);
-	const url = URL.parse('/openapi.json', baseUrl);
-	if (!url) return false;
-	const response = yield* (yield* HttpClient.HttpClient).get(url.href);
-	if (response.status !== 200) return false;
-	const live = yield* response.json.pipe(
-		Effect.flatMap(Schema.decodeUnknownEffect(OpenApiDocument)),
-		Effect.flatMap(buildContract)
-	);
 	// Compare the same generated request projection, ignoring JSON object-key order.
 	// info.version alone cannot detect a breaking change within v1.
-	if (JSON.stringify(ordered(live)) === JSON.stringify(ordered(context.contract))) return false;
+	if (sameContract(live, context.contract)) return false;
 	const operation = live.operations.find((candidate) => candidate.id === context.operation.id);
 	if (operation === undefined) return false;
 	if (failure.reason !== 'input') return true;
@@ -81,14 +114,4 @@ function isContractFailure(failure: OperationFailure): boolean {
 					['path', 'query', 'headers', 'body'].some((part) => error.path?.[0] === part)
 			)
 	});
-}
-
-function ordered(value: unknown): unknown {
-	if (Array.isArray(value)) return value.map(ordered);
-	if (!Predicate.isObject(value)) return value;
-	return Object.fromEntries(
-		Object.entries(value)
-			.sort(([left], [right]) => left.localeCompare(right))
-			.map(([key, child]) => [key, ordered(child)])
-	);
 }

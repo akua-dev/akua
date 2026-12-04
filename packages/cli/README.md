@@ -84,20 +84,15 @@ the verification in any browser instead.
 akua auth login --no-browser
 ```
 
+To save an existing API token, use `akua auth login --token-file ./token.txt`
+or `--token-file -` for stdin. Surrounding whitespace is ignored.
+
 For CI and coding agents, prefer an ephemeral environment credential instead of
 an interactive login:
 
 ```sh
-export AKUA_API_TOKEN='sk_akua_...'
+export AKUA_API_TOKEN="$(cat token.txt)"
 akua auth status
-```
-
-For a local persisted token without an interactive login:
-
-```sh
-akua auth login --token 'sk_akua_...'
-akua auth status
-akua auth logout
 ```
 
 `AKUA_API_TOKEN` takes precedence over a stored token. Login writes to the
@@ -195,11 +190,16 @@ with the API automatically: `operationId: clusters.create` becomes
 typed flags, generated from the API schema:
 
 ```sh
-akua clusters create --name demo --region-id reg_123
+akua clusters create --kind hosted --name demo --region-id reg_123 \
+  --node-pools '[{"machine_type":"cx23","node_count":1}]'
 akua clusters get clu_123
-akua machines create --cluster-id clu_123 --instance-type cax11
-akua installs get-logs inst_123 --tail 100
+akua node-pools list clu_123
+akua installs get inst_123
 ```
+
+The `clusters create` above creates a hosted Cluster together with its first
+server in one call, the default when the Cluster needs a server. Leave out
+`--node-pools` only to join servers you run yourself.
 
 On a terminal, lists print as tables and objects as aligned fields; `--json`
 prints the full API response, ready for `jq`
@@ -209,13 +209,15 @@ to fix and the command to run next.
 Scripts and agents can also send the whole request as one JSON object from
 stdin or a named file. Generated commands accept one JSON object whose only
 keys are `path`, `query`, `headers`, and `body`; flags override its fields.
-Secret fields also take a `--<flag>-file` form that reads a file or stdin
-(`akua secrets create --name db --kind generic --value-file -`), so secrets
-stay off the command line; typing them as plain flags prints a warning:
+Read secret fields from a file or stdin with `--<flag>-file`. String values
+are sent exactly as read, including any trailing newline. Vault stores that
+newline; the API trims surrounding whitespace from invitation tokens:
 
 ```sh
+akua secrets create default --secret-id db-password --payload-file ./secret.txt
+akua secrets add-version default db-password --payload-file - < ./next-version.txt
 printf '{"query":{"limit":5}}' | akua workspaces list --input -
-akua machines create --input - < ./machine.json
+akua clusters create --input - < ./cluster.json
 ```
 
 Discover the current surface instead of relying on a fixed list:
@@ -231,15 +233,18 @@ diagnostics. The CLI stays provider-neutral: it has no provider-specific command
 flags, environment variables, or credential loaders. Provider-specific values
 belong only in the generated request body.
 
-On a request-shape validation failure, the CLI can compare its embedded request
-contract with `/openapi.json` on the selected API server. If they differ, it adds:
-“Your akua CLI is older than the API. Update it with `akua update`.”
-For a local validation failure, it first checks that the live schema accepts
-the input. The original error and exit code are preserved.
+New public API commands and flags can appear without installing a new CLI.
+The CLI checks `/openapi.json` on the selected API server in the background.
+Later invocations use the validated copy saved beside `update-check.json`;
+without a usable copy for this API URL, they use the embedded contract.
+`akua --version` and command help show which contract is active.
+Set `AKUA_NO_LIVE_SPEC=1` to use only the embedded contract and disable discovery.
+`AKUA_NO_UPDATE_CHECK=1` disables both the release check and the background
+contract refresh; the CLI can still use a valid cached contract.
 
-This unauthenticated check runs only on those failures, has a two-second limit,
-and never sends the rejected input, retries the operation, or replaces the
-embedded command contract. Unavailable discovery leaves the original error alone.
+An unknown command, flag, or request-shape error can suggest `akua update` when
+the live contract explains it. Discovery never sends credentials or rejected
+input, retries the operation, or changes the original error or exit code.
 
 ## Send feedback
 

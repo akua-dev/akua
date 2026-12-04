@@ -20,6 +20,7 @@ interface JsonSchema {
   readonly default?: unknown
   readonly description?: string
   readonly additionalProperties?: boolean | JsonSchema
+  readonly patternProperties?: unknown
 }
 
 const JsonSchemaShape: Schema.Codec<JsonSchema> = Schema.Struct({
@@ -29,6 +30,7 @@ const JsonSchemaShape: Schema.Codec<JsonSchema> = Schema.Struct({
   items: Schema.optionalKey(Schema.suspend((): Schema.Codec<JsonSchema> => JsonSchemaShape)),
   default: Schema.optionalKey(Schema.Unknown),
   description: Schema.optionalKey(Schema.String),
+  patternProperties: Schema.optionalKey(Schema.Unknown),
   additionalProperties: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.suspend((): Schema.Codec<JsonSchema> => JsonSchemaShape)]))
 })
 
@@ -42,10 +44,13 @@ export const valuesSchemaKcl = Effect.fn("valuesSchemaKcl")(function*(text: stri
   const root = yield* decodeSchema(text).pipe(
     Effect.mapError((error) => new ValuesSchemaInvalid({ message: `values.schema.json not valid JSON: ${error.message}` }))
   )
-  if (primaryType(root.type) !== "object") return undefined
+  const inferred = root.type === undefined
+  if (inferred
+    ? root.properties === undefined && root.additionalProperties === undefined && root.patternProperties === undefined
+    : primaryType(root.type) !== "object") return undefined
   const schemas: Array<string> = []
-  yield* emitObject(root, "Values", schemas)
-  return schemas.join("\n")
+  yield* emitObject(root, "Values", schemas, inferred)
+  return { source: schemas.join("\n"), inferred }
 })
 
 const members = (type: JsonSchema["type"]): ReadonlyArray<string> =>
@@ -56,13 +61,15 @@ const primaryType = (type: JsonSchema["type"]) => members(type).find((member) =>
 const sortedEntries = <A>(record: Readonly<Record<string, A>>): ReadonlyArray<readonly [string, A]> =>
   Object.entries(record).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 
-const emitObject = (schema: JsonSchema, name: string, out: Array<string>): Effect.Effect<void, ValuesSchemaInvalid> =>
+const emitObject = (schema: JsonSchema, name: string, out: Array<string>, inferredRoot: boolean): Effect.Effect<void, ValuesSchemaInvalid> =>
   Effect.gen(function*() {
     let body = `schema ${name}:\n`
     if (schema.description !== undefined) body += `${docstring(schema.description, 4)}\n`
     const properties = sortedEntries(schema.properties ?? {})
-    // JSON Schema permits undeclared keys unless it explicitly closes the object.
-    if (schema.additionalProperties !== false) body += "    [str]: any\n"
+    // For newly inferred roots, named fields catch typos on explicit Values.
+    // Keep maps and explicitly extensible objects open.
+    if (schema.additionalProperties !== false && (!inferredRoot || properties.length === 0 ||
+      schema.additionalProperties !== undefined || schema.patternProperties !== undefined)) body += "    [str]: any\n"
     if (properties.length === 0) {
       // A closed empty schema still needs a body, without adding a real field.
       if (schema.additionalProperties === false) body += "    check:\n        True\n"
@@ -77,7 +84,7 @@ const emitObject = (schema: JsonSchema, name: string, out: Array<string>): Effec
           message: `values.schema.json property name is not a valid KCL identifier: ${JSON.stringify(property)}`
         })
       }
-      const type = yield* renderType(`${name}${pascalCase(property)}`, propertySchema, out)
+      const type = yield* renderType(`${name}${pascalCase(property)}`, propertySchema, out, inferredRoot)
       const nullable = typeof propertySchema.type !== "string" && members(propertySchema.type).includes("null")
       const fallback = defaultLiteral(propertySchema)
       const optional = nullable || !(required.has(property) || fallback !== undefined) ? "?" : ""
@@ -88,7 +95,7 @@ const emitObject = (schema: JsonSchema, name: string, out: Array<string>): Effec
     out.push(`${body}\n`)
   })
 
-const renderType = (name: string, schema: JsonSchema, out: Array<string>): Effect.Effect<string, ValuesSchemaInvalid> =>
+const renderType = (name: string, schema: JsonSchema, out: Array<string>, inferredRoot: boolean): Effect.Effect<string, ValuesSchemaInvalid> =>
   Effect.gen(function*() {
     const nonNull = members(schema.type).filter((member) => member !== "null")
     if (typeof schema.type !== "string" && nonNull.length > 1) {
@@ -97,10 +104,10 @@ const renderType = (name: string, schema: JsonSchema, out: Array<string>): Effec
     }
     switch (primaryType(schema.type)) {
       case "object":
-        yield* emitObject(schema, name, out)
+        yield* emitObject(schema, name, out, inferredRoot)
         return name
       case "array":
-        return `[${schema.items === undefined ? "any" : yield* renderType(`${name}Item`, schema.items, out)}]`
+        return `[${schema.items === undefined ? "any" : yield* renderType(`${name}Item`, schema.items, out, inferredRoot)}]`
       default:
         return primitive(primaryType(schema.type))
     }

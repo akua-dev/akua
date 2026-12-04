@@ -1,15 +1,22 @@
 import { BunServices } from '@effect/platform-bun';
 import { expect, layer } from '@effect/vitest';
-import { ConfigProvider, Effect, Fiber, Schema } from 'effect';
-import { HttpClient, HttpClientResponse } from 'effect/http';
+import { ConfigProvider, Deferred, Effect, Fiber, FileSystem, Layer, Schema } from 'effect';
+import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
 
 import { buildContract, OpenApiDocument } from '../scripts/generate-contract';
 import { OperationFailure } from '../src/api/failure';
+import bundled from '../src/generated/openapi-public.json';
 import { diagnoseContractFailure } from '../src/cli/contract-diagnostic';
 import { operationContext } from '../src/cli/operation-context';
 import { operationError, toCliFailure } from '../src/cli/operation-errors';
-import { runAkua, temporaryHome, writeConfigFile } from './fake-api';
+import { runAkua as runProgram, temporaryHome, writeConfigFile, type RunOptions } from './fake-api';
+
+const runAkua = (args: readonly string[], options: RunOptions) =>
+	runProgram(args, {
+		...options,
+		env: { AKUA_NO_UPDATE_CHECK: '1', AKUA_NO_LIVE_SPEC: '0', ...options.env }
+	});
 
 const upgrade = 'Your akua CLI is older than the API. Update it with `akua update`.';
 
@@ -57,6 +64,313 @@ const rejection = {
 const hostTests = layer(BunServices.layer);
 
 hostTests((it) => {
+	it.effect(
+		'falls back for a cache missing GET /workspaces before resolving a workspace slug',
+		() =>
+			Effect.gen(function* () {
+				const fs = yield* FileSystem.FileSystem;
+				const directory = yield* temporaryHome;
+				const base = 'https://selected.example.test';
+				const cache = `${directory}/openapi-cache.json`;
+				const entry = JSON.stringify({
+					base,
+					checked: 0,
+					document: {
+						...bundled,
+						paths: { ...bundled.paths, '/workspaces': { post: bundled.paths['/workspaces'].post } }
+					}
+				});
+				const env = { AKUA_CONFIG_DIR: directory, AKUA_API_URL: base, AKUA_API_TOKEN: 'fixture' };
+				yield* fs.writeFileString(cache, entry);
+				const result = yield* runAkua(['clusters', 'list', '--workspace', 'x'], {
+					env,
+					api: ({ url }) => ({
+						body: {
+							data:
+								url.pathname === '/workspaces' ? [{ id: 'ws_team', name: 'Team', slug: 'x' }] : [],
+							has_more: false,
+							next_cursor: null
+						}
+					})
+				});
+				expect(result.exitCode).toBe(0);
+				expect(result.requests.map(({ url }) => url.pathname)).toEqual([
+					'/workspaces',
+					'/clusters'
+				]);
+				expect((yield* runAkua(['--version'], { env })).stdout).toContain('API contract: embedded');
+				expect(yield* fs.readFileString(cache)).toBe(entry);
+			})
+	);
+	it.effect('rejects a cached operation path without a leading slash on a bare origin', () =>
+		Effect.gen(function* () {
+			const fs = yield* FileSystem.FileSystem;
+			const directory = yield* temporaryHome;
+			const base = 'https://selected.example.test';
+			const cache = `${directory}/openapi-cache.json`;
+			const live = document(100);
+			yield* fs.writeFileString(
+				cache,
+				JSON.stringify({
+					base,
+					checked: 0,
+					document: { ...live, paths: { things: live.paths['/things'] } }
+				})
+			);
+			const result = yield* runAkua(['--version'], {
+				contract: yield* contractOf(100),
+				env: { AKUA_CONFIG_DIR: directory, AKUA_API_URL: base }
+			});
+			expect(result.stdout).toContain('API contract: embedded');
+			expect(yield* fs.exists(cache)).toBe(true);
+		})
+	);
+	it.effect.each(['rejected', 'offline'] as const)(
+		'checks live discovery only once per interval: %s',
+		(scenario) =>
+			Effect.gen(function* () {
+				const options: RunOptions = {
+					env: { AKUA_CONFIG_DIR: yield* temporaryHome, AKUA_NO_UPDATE_CHECK: '0' },
+					api: ({ headers }) => {
+						if (scenario === 'offline') return { transportFailure: 'unreachable' };
+						if (headers['if-none-match']) return { status: 304 };
+						return { body: document(100), headers: { etag: '"older"' } };
+					}
+				};
+				const version = runAkua(['--version'], options);
+				const first = yield* version;
+				expect(first.stdout).toContain('API contract: embedded');
+				expect(first.requests.map(({ url }) => url.pathname)).toEqual(['/openapi.json']);
+				const warm = yield* version;
+				expect(warm.stdout).toContain('API contract: embedded');
+				expect(warm.requests).toEqual([]);
+				yield* TestClock.adjust('21 hours');
+				const stale = yield* version;
+				expect(stale.requests.map(({ headers }) => headers['if-none-match'])).toEqual([
+					scenario === 'rejected' ? '"older"' : undefined
+				]);
+				expect((yield* version).requests).toEqual([]);
+			})
+	);
+	it.effect('records a stalled refresh when the short command reaches its wait limit', () =>
+		Effect.gen(function* () {
+			const env = { AKUA_CONFIG_DIR: yield* temporaryHome, AKUA_NO_UPDATE_CHECK: '0' };
+			const started = yield* Deferred.make<void>();
+			const stalled = HttpClient.make(() =>
+				Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
+			);
+			const first = yield* runAkua(['--version'], {
+				env,
+				httpClientLayer: Layer.succeed(HttpClient.HttpClient, stalled)
+			}).pipe(Effect.forkChild);
+			yield* Deferred.await(started);
+			yield* TestClock.adjust('1 second');
+			expect((yield* Fiber.join(first)).stdout).toContain('API contract: embedded');
+			expect((yield* runAkua(['--version'], { env })).requests).toEqual([]);
+		})
+	);
+	it.effect('refuses redirects, remote HTTP and disabled live discovery', () =>
+		Effect.gen(function* () {
+			const seen: string[] = [];
+			const server = yield* Effect.acquireRelease(
+				Effect.sync(() =>
+					Bun.serve({
+						hostname: '127.0.0.1',
+						port: 0,
+						fetch(request) {
+							const path = new URL(request.url).pathname;
+							seen.push(path);
+							return path === '/openapi.json'
+								? Response.redirect(new URL('/elsewhere', request.url), 302)
+								: Response.json(document(100, true));
+						}
+					})
+				),
+				(server) => Effect.promise(() => server.stop(true))
+			);
+			const directory = yield* temporaryHome;
+			const contract = yield* contractOf(100);
+			for (const disabled of [false, true]) {
+				const result = yield* runAkua(['things', 'create', '--kind', 'hosted', '--json'], {
+					contract,
+					httpClientLayer: FetchHttpClient.layer,
+					env: {
+						AKUA_CONFIG_DIR: directory,
+						AKUA_API_URL: server.url.href,
+						AKUA_NO_LIVE_SPEC: disabled ? '1' : '0'
+					}
+				});
+				expect(result.exitCode).toBe(2);
+				expect(result.stdout).not.toContain(upgrade);
+			}
+			expect(seen).toEqual(['/openapi.json']);
+			const remote = yield* runAkua(['things', 'create', '--kind', 'hosted', '--json'], {
+				contract,
+				env: { AKUA_CONFIG_DIR: directory, AKUA_API_URL: 'http://remote.example.test' }
+			});
+			expect(remote.requests).toEqual([]);
+		})
+	);
+	it.effect(
+		'refreshes in the background and revalidates the same cached document with its ETag',
+		() =>
+			Effect.gen(function* () {
+				const directory = yield* temporaryHome;
+				const fs = yield* FileSystem.FileSystem;
+				const cache = `${directory}/openapi-cache.json`;
+				const requests: Array<string | null> = [];
+				const server = yield* Effect.acquireRelease(
+					Effect.sync(() =>
+						Bun.serve({
+							hostname: '127.0.0.1',
+							port: 0,
+							fetch(request) {
+								if (new URL(request.url).pathname === '/openapi.json') {
+									const tag = request.headers.get('if-none-match');
+									requests.push(tag);
+									return tag === '"fixture"'
+										? new Response(null, { status: 304 })
+										: Response.json(document(100, true), { headers: { etag: '"fixture"' } });
+								}
+								return Response.json({});
+							}
+						})
+					),
+					(server) => Effect.promise(() => server.stop(true))
+				);
+				const options = {
+					contract: yield* contractOf(100),
+					httpClientLayer: FetchHttpClient.layer,
+					env: {
+						AKUA_CONFIG_DIR: directory,
+						AKUA_API_URL: server.url.href,
+						AKUA_API_TOKEN: 'fixture',
+						AKUA_NO_UPDATE_CHECK: '0'
+					}
+				};
+				expect((yield* runAkua(['--version'], options)).exitCode).toBe(0);
+				expect(yield* fs.exists(cache)).toBe(true);
+				expect(requests).toEqual([null]);
+				yield* TestClock.adjust('21 hours');
+				const result = yield* runAkua(['--help'], options);
+				const revalidated = yield* fs.readFileString(cache);
+				expect(JSON.parse(revalidated).checked).toBeGreaterThan(0);
+				expect(result.exitCode).toBe(0);
+				expect(requests).toEqual([null, '"fixture"']);
+				expect((yield* runAkua(['things', 'create', '--help'], options)).stdout).toContain(
+					'--kind'
+				);
+				const other = {
+					...options,
+					env: {
+						...options.env,
+						AKUA_API_URL: `${server.url.href}other`,
+						AKUA_NO_UPDATE_CHECK: '1'
+					}
+				};
+				expect((yield* runAkua(['--version'], other)).stdout).toContain('API contract: embedded');
+				yield* fs.writeFileString(cache, '{"base":');
+				expect(
+					(yield* runAkua(['--version'], {
+						...options,
+						env: { ...options.env, AKUA_NO_UPDATE_CHECK: '1' }
+					})).stdout
+				).toContain('API contract: embedded');
+				expect(yield* fs.exists(cache)).toBe(false);
+				yield* Effect.promise(() => server.stop(true));
+				const start = performance.now();
+				expect((yield* runAkua(['--version'], options)).stdout).toContain('API contract: embedded');
+				expect(performance.now() - start).toBeLessThan(1000);
+			})
+	);
+	it.effect.each(['live flag', 'unknown flag', 'offline', 'live action'] as const)(
+		'diagnoses parser errors against local HTTP discovery: %s',
+		(scenario) =>
+			Effect.gen(function* () {
+				const requests: Array<{ method: string; url: string; anonymous: boolean; empty: boolean }> =
+					[];
+				const live = document(100, true);
+				const server = yield* Effect.acquireRelease(
+					Effect.sync(() =>
+						Bun.serve({
+							hostname: '127.0.0.1',
+							port: 0,
+							fetch(request) {
+								requests.push({
+									method: request.method,
+									url: request.url,
+									anonymous: !request.headers.has('authorization'),
+									empty: request.body === null
+								});
+								return Response.json({
+									...live,
+									paths: {
+										...live.paths,
+										'/things:preview': {
+											post: { ...live.paths['/things'].post, operationId: 'things.previewChange' }
+										}
+									}
+								});
+							}
+						})
+					),
+					(server) => Effect.promise(() => server.stop(true))
+				);
+				const env = {
+					AKUA_CONFIG_DIR: yield* temporaryHome,
+					AKUA_API_URL: server.url.href,
+					AKUA_API_TOKEN: 'private-test-token'
+				};
+				if (scenario === 'offline') yield* Effect.promise(() => server.stop(true));
+				const flag = scenario === 'unknown flag' ? '--absent' : '--kind';
+				const action = scenario === 'live action';
+				const contract = yield* contractOf(100);
+				const start = performance.now();
+				const result = yield* runAkua(
+					[
+						'things',
+						...(action ? ['preview-change'] : ['create', `${flag}=private-value`]),
+						'--json'
+					],
+					{ contract, env, httpClientLayer: FetchHttpClient.layer }
+				);
+				if (scenario === 'offline') expect(performance.now() - start).toBeLessThan(2000);
+				expect(result.exitCode).toBe(2);
+				expect(JSON.parse(result.stdout).error).toMatchObject({
+					type: 'usage_error',
+					message: action
+						? 'Unknown command for akua things.'
+						: `Unrecognized flag: ${flag} in command akua things create`,
+					next_steps: [
+						...(action || scenario === 'live flag'
+							? [{ command: 'akua update', description: upgrade }]
+							: []),
+						{ command: action ? 'akua things --help' : 'akua things create --help' }
+					]
+				});
+				expect(requests).toEqual(
+					scenario === 'offline'
+						? []
+						: [
+								{
+									method: 'GET',
+									url: new URL('/openapi.json', server.url).href,
+									anonymous: true,
+									empty: true
+								}
+							]
+				);
+				if (scenario === 'live flag') {
+					const help = yield* runAkua(['things', 'create', '--help'], {
+						contract,
+						env,
+						httpClientLayer: FetchHttpClient.layer
+					});
+					expect(help.stdout).toContain('--kind');
+					expect(requests).toHaveLength(1);
+				}
+			})
+	);
 	it.effect.each(['business', 'discovery-unavailable', 'upgrade'] as const)(
 		'retains the original operation through %s diagnosis without exposing its cause',
 		(mode) =>

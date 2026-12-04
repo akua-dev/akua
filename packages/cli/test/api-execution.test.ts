@@ -1,12 +1,11 @@
 import { BunCrypto, BunServices } from '@effect/platform-bun';
 import { expect, layer } from '@effect/vitest';
-import { Effect, Layer } from 'effect';
-import { Command } from 'effect/cli';
+import { Context, Effect, FileSystem, Layer, Stdio, Stream } from 'effect';
 
 import type { ApiContract } from '../src/api/contract';
-import { operationContext } from '../src/cli/operation-context';
-import { operationInputCommand } from '../src/cli/api-commands';
 import { contract } from '../src/generated/contract.gen';
+import { PublicInput } from '../src/runtime/services';
+import { PublicInputLayer } from '../src/runtime/services-live';
 
 import { runAkua as runProgram, type RunOptions, temporaryHome, writeConfigFile } from './fake-api';
 const hostTests = layer(Layer.mergeAll(BunServices.layer, BunCrypto.layer));
@@ -188,11 +187,11 @@ const protocolContract: ApiContract = {
 const runAkua = (argv: readonly string[], options: RunOptions = {}) =>
 	runProgram(argv, { ...options, contract: protocolContract });
 
-/** Signed in, workspace saved: what most commands run with. */
+/** Signed in with an explicit Workspace for the protocol under test. */
 const signedIn = Effect.gen(function* () {
 	const home = yield* temporaryHome;
-	yield* writeConfigFile(home, { token: 'test-token', workspace: { id: 'ws_team' } });
-	return { HOME: home };
+	yield* writeConfigFile(home, { token: 'test-token' });
+	return { HOME: home, AKUA_WORKSPACE: 'ws_team' };
 });
 
 const accepted = () => ({ status: 202, body: { id: 'op_1', done: false } });
@@ -323,6 +322,46 @@ hostTests((it) => {
 			}).pipe(Effect.scoped)
 	);
 
+	it.effect(
+		'creates a hosted Cluster with its server in one call: --node-pools and --input send the same pool, unchanged',
+		() =>
+			Effect.gen(function* () {
+				const env = yield* signedIn;
+				// Both forms send this pool exactly as given: the CLI adds no ID, locations, labels or image.
+				const pool = { machine_type: 'cx23', node_count: 1 };
+				const body = { kind: 'hosted', name: 'shop', region_id: 'reg_1', node_pools: [pool] };
+				const withFlags = yield* runProgram(
+					[
+						'clusters',
+						'create',
+						'--kind',
+						'hosted',
+						'--name',
+						'shop',
+						'--region-id',
+						'reg_1',
+						'--node-pools',
+						JSON.stringify([pool]),
+						'--json'
+					],
+					{ env, api: accepted }
+				);
+				const withInput = yield* runProgram(['clusters', 'create', '--input', '-', '--json'], {
+					env,
+					inputs: { '-': JSON.stringify({ body }) },
+					api: accepted
+				});
+				for (const result of [withFlags, withInput]) {
+					expect(result.exitCode, result.stderr || result.stdout).toBe(0);
+					const creates = result.requests.filter((request) => request.method === 'POST');
+					expect(creates).toHaveLength(1);
+					expect(creates[0]?.url.pathname).toBe('/v1/clusters');
+					expect(creates[0]?.headers).toMatchObject({ 'akua-context': 'ws_team' });
+					expect(creates[0]?.body).toStrictEqual(body);
+				}
+			}).pipe(Effect.scoped)
+	);
+
 	it.effect('sends Cluster cascade consent only with the generated --force flag', () =>
 		Effect.gen(function* () {
 			const env = yield* signedIn;
@@ -341,27 +380,110 @@ hostTests((it) => {
 hostTests('secret values', (it) => {
 	const createGeneric = ['protocol', 'private-string', '--name', 'token'];
 
-	it.effect('keeps inline secrets redacted in parsed command diagnostics', () =>
+	it.effect('sends a Vault payload from a file or stdin without printing it', () =>
 		Effect.gen(function* () {
-			const operation = yield* Effect.fromNullishOr(
-				protocolContract.operations.find((item) => item.id === 'protocol.privateString')
+			const env = yield* signedIn;
+			const payload = '\uFEFFfixture line one\nfixture line two\r\n';
+			const path = `${env.HOME}/secret.txt`;
+			yield* (yield* FileSystem.FileSystem).writeFileString(path, payload);
+			for (const source of [path, '-']) {
+				const stdin =
+					source === '-' ? Stream.make(new TextEncoder().encode(payload)) : Stream.empty;
+				const services = yield* Layer.build(
+					PublicInputLayer.pipe(Layer.provide(Stdio.layerTest({ stdin })))
+				);
+				const result = yield* runProgram(
+					['secrets', 'create', 'default', '--secret-id', 'db', '--payload-file', source, '--json'],
+					{ env, publicInput: Context.get(services, PublicInput), api: accepted }
+				);
+				expect(result.exitCode, result.stderr || result.stdout).toBe(0);
+				expect(result.requests[0]?.body).toStrictEqual({ secret_id: 'db', payload });
+				expect(result.stdout + result.stderr).not.toContain('fixture line');
+			}
+		}).pipe(Effect.scoped)
+	);
+
+	it.effect('does not print a rejected credential from the credential map', () =>
+		Effect.gen(function* () {
+			const env = yield* signedIn;
+			const result = yield* runProgram(
+				[
+					'connections',
+					'set-credential',
+					'default',
+					'conn_registry',
+					'--fields-file',
+					'-',
+					'--json'
+				],
+				{ env, inputs: { '-': '{"private-test-marker":"private-test-marker"}' }, api: accepted }
 			);
-			const diagnosticCommand = operationInputCommand(
-				operationContext(protocolContract, operation)
-			).pipe(
-				Command.withHandler((input) =>
-					Effect.sync(() => {
-						expect(JSON.stringify(input)).not.toContain('private-inline-value');
-					})
-				)
+			expect(result.exitCode).toBe(2);
+			expect(result.stdout).toContain('AKUA_INPUT_INVALID');
+			expect(result.stdout).toContain('--fields-file Unexpected key');
+			expect(result.stdout + result.stderr).not.toContain('private-test-marker');
+			expect(result.requests.some((request) => request.method === 'POST')).toBe(false);
+		}).pipe(Effect.scoped)
+	);
+
+	it.effect('passes the complete invitation token text from stdin to the API', () =>
+		Effect.gen(function* () {
+			const env = yield* signedIn;
+			const token = `org_${'a'.repeat(32)}.orgi_abcdefghij0123456.${'A'.repeat(43)}\n`;
+			const result = yield* runProgram(
+				['organizations', 'accept-invitation-token', '--token-file', '-', '--json'],
+				{ env, inputs: { '-': token }, api: accepted }
 			);
-			yield* Command.runWith(diagnosticCommand, { version: 'test' })([
-				'--name',
-				'token',
-				'--value',
-				'private-inline-value'
-			]);
-		})
+			expect(result.exitCode, result.stdout).toBe(0);
+			expect(result.requests[0]?.body).toEqual({ token });
+		}).pipe(Effect.scoped)
+	);
+
+	it.effect('reports a credential length limit without printing the key or value', () =>
+		Effect.gen(function* () {
+			const env = yield* signedIn;
+			const result = yield* runProgram(
+				[
+					'connections',
+					'set-credential',
+					'default',
+					'conn_registry',
+					'--fields-file',
+					'-',
+					'--json'
+				],
+				{
+					env,
+					inputs: { '-': JSON.stringify({ PRIVATE_KEY: 'private-marker'.repeat(700) }) },
+					api: accepted
+				}
+			);
+			expect(result.exitCode).toBe(2);
+			expect(result.stdout).toContain('8192');
+			expect(result.stdout + result.stderr).not.toMatch(/PRIVATE_KEY|private-marker/);
+			expect(result.requests.some((request) => request.method === 'POST')).toBe(false);
+		}).pipe(Effect.scoped)
+	);
+
+	it.effect('reports the expected credential type without printing the key or value', () =>
+		Effect.gen(function* () {
+			const env = yield* signedIn;
+			const result = yield* runProgram(
+				[
+					'connections',
+					'set-credential',
+					'default',
+					'conn_registry',
+					'--fields-file',
+					'-',
+					'--json'
+				],
+				{ env, inputs: { '-': '{"PRIVATE_KEY":90210345}' }, api: accepted }
+			);
+			expect(result.exitCode).toBe(2);
+			expect(result.stdout).toContain('--fields-file Expected string');
+			expect(result.stdout + result.stderr).not.toMatch(/PRIVATE_KEY|90210345/);
+		}).pipe(Effect.scoped)
 	);
 
 	it.effect('reads a secret from stdin with --<flag>-file - and does not warn', () =>
@@ -375,38 +497,40 @@ hostTests('secret values', (it) => {
 			});
 
 			expect(result.exitCode).toBe(0);
-			expect(result.requests[0]?.body).toMatchObject({ value: 's3cret-from-stdin' });
+			expect(result.requests[0]?.body).toMatchObject({ value: 's3cret-from-stdin\n' });
 			expect(result.stderr).toBe('');
 		}).pipe(Effect.scoped)
 	);
 
-	it.effect('still accepts a secret typed as a flag, with a warning on stderr', () =>
+	it.effect('rejects inline secret flags before dispatch', () =>
 		Effect.gen(function* () {
 			const env = yield* signedIn;
 
-			const result = yield* runAkua([...createGeneric, '--value', 's3cret', '--json'], {
-				env,
-				api: accepted
-			});
-
-			expect(result.exitCode).toBe(0);
-			expect(result.requests[0]?.body).toMatchObject({ value: 's3cret' });
-			expect(result.stderr).toContain('--value-file -');
-			expect(result.stderr).not.toContain('s3cret');
-		}).pipe(Effect.scoped)
-	);
-
-	it.effect('rejects a secret given both ways before sending anything', () =>
-		Effect.gen(function* () {
-			const env = yield* signedIn;
-
-			const result = yield* runAkua(
-				[...createGeneric, '--value', 'a', '--value-file', 'secret.txt', '--json'],
-				{ env, inputs: { 'secret.txt': 'b' }, api: accepted }
-			);
-
-			expect(result.exitCode).toBe(2);
-			expect(result.requests).toEqual([]);
+			for (const command of [
+				['organizations', 'accept-invitation-token', '--token'],
+				['secrets', 'create', 'default', '--secret-id', 'db', '--payload'],
+				['connections', 'set-credential', 'default', 'conn_registry', '--fields'],
+				['order-drafts', 'redeem', 'odft_test', '--sensitive-values']
+			]) {
+				const result = yield* runProgram([...command, 'private-inline-marker', '--json'], { env });
+				expect(result.exitCode).toBe(2);
+				// A rejected unknown flag may run the anonymous live-contract diagnosis (GET /openapi.json)
+				// when no contract is cached; it never carries argv or credentials.
+				for (const request of result.requests) {
+					expect([request.method, request.url.pathname, request.body]).toEqual([
+						'GET',
+						'/openapi.json',
+						undefined
+					]);
+					expect(Object.keys(request.headers).map((name) => name.toLowerCase())).not.toContain(
+						'authorization'
+					);
+					expect(
+						JSON.stringify([request.url.href, request.headers, request.body ?? null])
+					).not.toContain('private-inline-marker');
+				}
+				expect(result.stdout + result.stderr).not.toContain('private-inline-marker');
+			}
 		}).pipe(Effect.scoped)
 	);
 
@@ -471,30 +595,27 @@ hostTests('secret values', (it) => {
 		}).pipe(Effect.scoped)
 	);
 
-	it.effect('decodes an inline JSON secret and warns without repeating its value', () =>
+	it.effect('reads sensitive OrderDraft configuration as JSON from stdin', () =>
 		Effect.gen(function* () {
 			const env = yield* signedIn;
-			// A synthetic value; kept out of the credential literal so secret scanners
-			// of the published history have nothing to flag.
-			const inlineValue = 'private-json-value';
-			const result = yield* runAkua(
+			const result = yield* runProgram(
 				[
-					'protocol',
-					'private-object',
-					'--name',
-					'ghcr',
-					'--credentials',
-					JSON.stringify({ username: 'bot', password: inlineValue }),
+					'order-drafts',
+					'redeem',
+					'odft_test',
+					'--if-match',
+					'1',
+					'--sensitive-values-file',
+					'-',
 					'--json'
 				],
-				{ env, api: () => ({ status: 201, body: { id: 'rc_1' } }) }
+				{ env, inputs: { '-': '{"password":"private-json-value"}' }, api: accepted }
 			);
-			expect(result.exitCode).toBe(0);
+			expect(result.exitCode, result.stdout).toBe(0);
 			expect(result.requests[0]?.body).toMatchObject({
-				credentials: { username: 'bot', password: inlineValue }
+				sensitive_values: { password: 'private-json-value' }
 			});
-			expect(result.stderr).toContain('--credentials-file');
-			expect(result.stderr).not.toContain(inlineValue);
+			expect(result.stdout + result.stderr).not.toContain('private-json-value');
 		}).pipe(Effect.scoped)
 	);
 });
@@ -571,11 +692,10 @@ hostTests('request assembly', (it) => {
 				expect(result.exitCode).toBe(2);
 				expect(JSON.parse(result.stdout).error.code).toBe('AKUA_INPUT_INVALID');
 			}
-			for (const result of [nullBody, extraPartition]) {
-				expect(result.requests.map(({ method, url }) => [method, url.pathname])).toEqual([
-					['GET', '/openapi.json']
-				]);
-			}
+			expect(nullBody.requests.map(({ method, url }) => [method, url.pathname])).toEqual([
+				['GET', '/openapi.json']
+			]);
+			expect(extraPartition.requests).toEqual([]);
 			expect(notJson.requests).toEqual([]);
 		}).pipe(Effect.scoped)
 	);

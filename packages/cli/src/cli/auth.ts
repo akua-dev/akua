@@ -17,7 +17,7 @@ import {
 } from '../runtime/effect-runtime';
 import { AkuaCliError, UsageFailure } from '../runtime/errors';
 import type { RenderEnvelope } from '../runtime/render';
-import { Browser, Console, Http, Process, SecureConfig } from '../runtime/services';
+import { Browser, Console, Http, Process, PublicInput, SecureConfig } from '../runtime/services';
 import { respond } from './invocation';
 
 const DEVICE_CLIENT_ID = 'akua-cli';
@@ -75,6 +75,18 @@ interface DeviceLoginResult {
 	observations: string[];
 }
 
+const readLoginToken = Effect.fnUntraced(function* (source: string) {
+	const bytes = yield* (yield* PublicInput)
+		.readBytes(source)
+		.pipe(
+			Effect.mapError((cause) => new UsageFailure({ cause, message: 'Cannot read --token-file.' }))
+		);
+	return yield* Effect.try({
+		try: () => new TextDecoder('utf-8', { fatal: true }).decode(bytes).trim(),
+		catch: (cause) => new UsageFailure({ cause, message: 'Expected UTF-8 text in --token-file.' })
+	});
+});
+
 export const authCommands = [
 	Command.make(
 		'login',
@@ -83,12 +95,17 @@ export const authCommands = [
 				Flag.withDefault(false),
 				Flag.withDescription('Print the verification URL instead of opening a browser')
 			),
-			token: Flag.String('token').pipe(
+			tokenFile: Flag.String('token-file').pipe(
 				Flag.optional,
-				Flag.withDescription('Save an existing API token instead (for automation)')
+				Flag.withDescription('Save an existing API token from a file (- reads stdin)')
 			)
 		},
-		(options) => respond(login(options))
+		({ tokenFile, noBrowser }) =>
+			respond(
+				Effect.transposeOption(Option.map(tokenFile, readLoginToken)).pipe(
+					Effect.flatMap((token) => login({ token, noBrowser }))
+				)
+			)
 	).pipe(
 		Command.withDescription('Sign in with your browser and save the access token'),
 		Command.withExamples([
@@ -118,7 +135,7 @@ export const login = Effect.fnUntraced(function* (
 	options: LoginOptions
 ): Effect.fn.Return<RenderEnvelope, CliFailure, AuthServices> {
 	if (Option.isSome(options.token) && options.token.value === '') {
-		return yield* new UsageFailure({ message: 'Missing value for --token.' });
+		return yield* new UsageFailure({ message: 'Empty token in --token-file.' });
 	}
 	const path = yield* requiredConfigPath;
 	const result: DeviceLoginResult = Option.isSome(options.token)

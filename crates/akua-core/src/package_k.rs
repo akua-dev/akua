@@ -1006,6 +1006,73 @@ resources = [{
     }
 
     #[test]
+    fn render_checks_minecraft_chart_values() {
+        use crate::chart_resolver::{PackageKind, ResolvedChart, ResolvedCharts, ResolvedSource};
+
+        // values.schema.json from the itzg/minecraft 5.4.1 Helm layer
+        // sha256:c20666878390e4c610fb1330d382f38ea4e5aa8f6da2983bd914ea89755d617b.
+        let source = r#"
+import charts.minecraft
+
+_values = minecraft.Values {
+    minecraftServer = {eula = True, maxPlayers = 10}
+    initContainers = []
+    sidecarContainers = []
+}
+resources = [{apiVersion = "v1", kind = "ConfigMap", metadata.name = "players", data.limit = str(_values.minecraftServer.maxPlayers)}]
+"#;
+        let (tmp, path) = write_fixture(source);
+        std::fs::write(
+            tmp.path().join("values.schema.json"),
+            include_bytes!("../tests/fixtures/minecraft-5.4.1/values.schema.json"),
+        )
+        .unwrap();
+        let chart = ResolvedChart {
+            name: "minecraft".into(),
+            abs_path: tmp.path().to_owned(),
+            sha256: "sha256:c20666878390e4c610fb1330d382f38ea4e5aa8f6da2983bd914ea89755d617b"
+                .into(),
+            kind: PackageKind::HelmChart,
+            source: ResolvedSource::Path {
+                declared: ".".into(),
+            },
+        };
+        let charts = ResolvedCharts {
+            entries: [(chart.name.clone(), chart)].into(),
+        };
+        let render = || {
+            PackageK::load(&path)
+                .unwrap()
+                .render_with_charts(&empty_inputs(), &charts)
+        };
+        assert_eq!(render().unwrap().resources[0]["data"]["limit"], "10");
+
+        std::fs::write(
+            &path,
+            r#"
+import charts.minecraft
+
+_opts = minecraft.TemplateOpts {
+    values = {minecraftServer = {eula = True, maxPlayers = 10}, externalTrafficPolicy = "Local"}
+}
+resources = [{apiVersion = "v1", kind = "Service", metadata.name = "minecraft", spec.externalTrafficPolicy = _opts.values.externalTrafficPolicy}]
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            render().unwrap().resources[0]["spec"]["externalTrafficPolicy"],
+            "Local"
+        );
+
+        std::fs::write(&path, source.replace("maxPlayers =", "maxPlayerz =")).unwrap();
+        let err = render().unwrap_err();
+        assert!(
+            matches!(&err, PackageKError::KclEval(msg) if msg.contains("maxPlayerz")),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn render_without_charts_still_works() {
         // Back-compat: no-dep Package must not require charts wiring.
         let (_tmp, path) = write_fixture(MINIMAL_FIXTURE);

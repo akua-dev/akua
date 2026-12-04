@@ -8,7 +8,7 @@ Status: local authentication and executable generated public API commands.
 - Runtime: Bun and TypeScript.
 - Repository: the `packages/cli/` workspace of `akua-dev/akua` (canonical history in the Akua monorepo at `oss/akua/packages/cli`), released on the package toolchain's version in one `v<version>` release with it.
 - Packaging: Bun self-contained executable via `bun build --compile`.
-- API source of truth: the Akua monorepo's `docs/openapi-public.json` (Bazel-generated; committed here as `src/generated/openapi-public.json`; embedded for command execution).
+- API source of truth: the selected API server's `/openapi.json`. The build embeds a fallback from the monorepo's generated `docs/openapi-public.json`, committed here as `src/generated/openapi-public.json`.
 - First release: local auth/config plus a provider-neutral public API command
   surface generated from OpenAPI.
 - Compatibility: no `cnap` binary, Go module, config path, env var, or command
@@ -95,17 +95,19 @@ envelope against the operation's JSON Schema, imported with Effect's
 the request, and sends it. Request values are never included in diagnostics.
 Do not add resource- or provider-specific overlays.
 
-On schema failures only, `src/cli/contract-diagnostic.ts` compares the embedded
-request contract with the selected API server's unauthenticated `/openapi.json`,
-using the existing generator for the same normalized request projection. JSON
-object-key order does not affect identity; `info.version` alone is insufficient
-for breaking changes within v1. A mismatch adds an upgrade hint while preserving
-the original error and exit status. A locally rejected request must also pass
-the live schema before the hint is added.
+`src/cli/live-contract.ts` reads the cached document for the configured API URL
+and runs the build-time generator and verification before selecting it. Both
+sources use the same command tree. A background fiber refreshes a missing or
+stale copy using `If-None-Match` after the same interval as the release check.
+The cache stores the document, API URL, check time and optional ETag by atomic
+rename. A live document must retain every embedded operation ID. Commands use
+the selected contract immediately and wait up to one second for a background
+refresh before exiting. Discovery uses HTTPS (or explicitly configured HTTP
+loopback), refuses redirects, caps responses at 10 MiB and times out after two seconds.
 
-Discovery is best-effort, bounded to two seconds, and never receives request
-values or credentials. Success and unrelated failures do not trigger it.
-It never retries an operation or replaces the embedded contract for execution.
+Parser and schema diagnostics consult the same cache or refresh. For locally
+rejected input, the live schema must accept it before `akua update` is suggested.
+Discovery receives no input or credentials and never retries an operation.
 
 Generation tasks:
 
@@ -133,8 +135,6 @@ Authentication:
   access token only after authorization completes.
 - `akua auth login --no-browser` prints the same verification instructions
   without attempting to open a browser.
-- `akua auth login --token <token>` stores a supplied token without a browser
-  flow.
 - `AKUA_API_TOKEN` is the noninteractive credential environment variable and
   takes precedence over a stored token.
 - Saving a different token atomically clears the saved Workspace and reports
@@ -164,7 +164,6 @@ The implemented local auth/config surface is:
 ```sh
 akua auth login                  # browser/device login
 akua auth login --no-browser     # device login without launching a browser
-akua auth login --token <token>  # save a token in the selected config file
 akua auth status                 # verify and name the account, auth source, and config path
 akua auth logout                 # remove only the stored config token
 ```
@@ -228,7 +227,6 @@ The implemented command surface includes generated public operations:
 akua                                      # complete Effect CLI command tree
 akua auth login                           # browser/device login
 akua auth login --no-browser              # do not launch a browser
-akua auth login --token <token>           # save a local API token
 akua auth status                          # show effective auth source
 akua auth logout                          # remove the saved local API token
 akua commands                            # first 20 generated public commands
@@ -237,10 +235,10 @@ akua commands --operation-id workspaces.list
 akua commands --limit 5                  # positive integer limit
 akua workspaces use my-team              # save the workspace (alias: akua workspace switch)
 akua workspaces current                  # active workspace and its source
-akua clusters create --name demo --region-id reg_123
+akua clusters create --kind hosted --name demo --region-id reg_123
 akua clusters get clu_123                # path parameters are arguments
 akua workspaces list --input -           # stdin JSON request
-akua machines create --input request.json # file JSON request
+akua clusters create --input request.json # file JSON request
 akua update --check                      # installed and latest release
 akua update                              # brew upgrade, or replace a release binary
 akua --help                              # also -h

@@ -17,9 +17,10 @@ license: Apache-2.0
 | `akua pkg test` | failing `assert` or `check:` in `test_*.k` / `*_test.k` |
 | `akua pkg test --golden` | rendered output that differs from `snapshots/` |
 
-`check` is the one fast local command: run it after every edit. It runs
-nothing and needs no network. Everything is built into `akua`; nothing else
-needs installing.
+`check` renders offline through the Install wrapper with `inputs.yaml`,
+`inputs.example.yaml` or schema defaults. It supplies local reserved inputs
+and sensitive markers. To inspect the resulting manifests, run
+`akua pkg render --as-install --offline --stdout`.
 
 ## Steps
 

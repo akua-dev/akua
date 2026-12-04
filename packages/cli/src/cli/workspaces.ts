@@ -13,8 +13,8 @@ import { failWorkspaceLookup } from './operation-errors';
 import { akua } from './root';
 import {
 	findWorkspace,
-	isWorkspaceId,
 	listWorkspaces,
+	resolveWorkspace,
 	selectWorkspace,
 	type Workspace,
 	type WorkspaceSource
@@ -174,10 +174,10 @@ const currentWorkspace = Effect.fnUntraced(function* (
 			]
 		};
 	}
-	const { reference, source, name } = selection.value;
-	const workspace = isWorkspaceId(reference)
-		? { id: reference, ...(name === undefined ? {} : { name }) }
-		: yield* findWorkspace(contract, reference).pipe(Effect.catch(failWorkspaceLookup(contract)));
+	const { source } = selection.value;
+	const workspace = yield* resolveWorkspace(contract, selection.value).pipe(
+		Effect.catch(failWorkspaceLookup(contract))
+	);
 	const lines = [
 		workspace.name === undefined ? workspace.id : `${workspace.name} (${workspace.id})`,
 		SOURCE_LABEL[source]

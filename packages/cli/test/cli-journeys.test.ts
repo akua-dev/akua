@@ -29,6 +29,9 @@ const clusterList = { data: [], has_more: false, next_cursor: null };
 
 /** Lists workspaces and clusters; everything else is 404. */
 const api: FakeApi = (request) => {
+	if (request.method === 'GET' && request.url.pathname === '/v1/workspaces/ws_team') {
+		return { body: workspaces.data[0] };
+	}
 	if (request.method === 'GET' && request.url.pathname === '/v1/workspaces') {
 		return { body: workspaces };
 	}
@@ -106,24 +109,73 @@ hostTests('verified auth status', (it) => {
 });
 
 hostTests('workspace context', (it) => {
+	it.effect('reports a temporary lookup failure without declaring the saved Workspace stale', () =>
+		Effect.gen(function* () {
+			const home = yield* temporaryHome;
+			yield* writeConfigFile(home, { token: TOKEN, workspace: { id: 'ws_team' } });
+			const result = yield* runAkua(['workspaces', 'current', '--json'], {
+				env: { HOME: home },
+				api: () => ({ status: 503, body: {} })
+			});
+			expect(JSON.parse(result.stdout).error).toMatchObject({
+				status: 503,
+				code: 'AKUA_API_ERROR'
+			});
+		}).pipe(Effect.scoped)
+	);
+
+	for (const status of [403, 404]) {
+		it.effect(`rejects a stale saved Workspace on HTTP ${status} before dispatch`, () =>
+			Effect.gen(function* () {
+				const home = yield* temporaryHome;
+				yield* writeConfigFile(home, { token: TOKEN, workspace: { id: 'ws_gone' } });
+				const options = {
+					env: { HOME: home },
+					api: (request: RecordedRequest) =>
+						request.url.pathname === '/v1/workspaces/ws_gone'
+							? { status, body: { message: 'Unavailable' } }
+							: api(request)
+				};
+				const human = yield* runAkua(['workspaces', 'current', '--output', 'human'], options);
+				expect(human.exitCode).toBe(2);
+				for (const argv of [
+					['workspaces', 'current'],
+					['clusters', 'list']
+				]) {
+					const result = yield* runAkua([...argv, '--json'], options);
+					expect(result.exitCode).toBe(2);
+					const error = JSON.parse(result.stdout).error;
+					expect(error.code).toBe('AKUA_WORKSPACE_NOT_FOUND');
+					for (const text of ['ws_gone', 'akua workspaces use', '-w']) {
+						expect(error.message).toContain(text);
+						expect(human.stdout + human.stderr).toContain(text);
+					}
+					expect(result.requests.map(({ url }) => url.pathname)).toEqual([
+						'/v1/workspaces/ws_gone'
+					]);
+				}
+			}).pipe(Effect.scoped)
+		);
+	}
+
 	it.effect(
 		'keeps the Workspace for the same token but clears it for token login after logout',
 		() =>
 			Effect.gen(function* () {
 				const home = yield* temporaryHome;
-				const options = { env: { HOME: home }, api };
+				const options = { env: { HOME: home }, api, inputs: { '-': TOKEN } };
 				yield* writeConfigFile(home, { future_key: true });
 				expect(
-					(yield* runAkua(['auth', 'login', '--token', TOKEN, '--json'], options)).exitCode
+					(yield* runAkua(['auth', 'login', '--token-file', '-', '--json'], options)).exitCode
 				).toBe(0);
 				yield* runAkua(['workspaces', 'use', 'my-team', '--json'], options);
-				yield* runAkua(['auth', 'login', '--token', TOKEN, '--json'], options);
+				yield* runAkua(['auth', 'login', '--token-file', '-', '--json'], options);
 				expect((yield* readConfigFile(home)).workspace.id).toBe('ws_team');
 				yield* runAkua(['auth', 'logout', '--json'], options);
-				const login = yield* runAkua(
-					['auth', 'login', '--token', 'other-token', '--json'],
-					options
-				);
+				const login = yield* runAkua(['auth', 'login', '--token-file', '-', '--json'], {
+					...options,
+					inputs: { '-': 'other-token' }
+				});
 				expect(login.exitCode).toBe(0);
 				expect(login.stdout).toContain('Saved Workspace cleared');
 				expect(yield* readConfigFile(home)).toEqual({ token: 'other-token', future_key: true });
@@ -231,12 +283,12 @@ hostTests('workspace context', (it) => {
 			const home = yield* temporaryHome;
 			yield* writeConfigFile(home, {
 				token: TOKEN,
-				workspace: { id: 'ws_saved', name: 'Saved' }
+				workspace: { id: 'ws_team', name: 'My Team' }
 			});
 
 			const result = yield* runAkua(['clusters', 'list', '--json'], { env: { HOME: home }, api });
 
-			expect(contextHeader(result.requests, '/v1/clusters')).toBe('ws_saved');
+			expect(contextHeader(result.requests, '/v1/clusters')).toBe('ws_team');
 		}).pipe(Effect.scoped)
 	);
 
@@ -379,7 +431,10 @@ hostTests('akua workspaces use', (it) => {
 				workspace: { id: 'ws_team', name: 'My Team' }
 			});
 
-			const saved = yield* runAkua(['workspaces', 'current', '--json'], { env: { HOME: home } });
+			const saved = yield* runAkua(['workspaces', 'current', '--json'], {
+				env: { HOME: home },
+				api
+			});
 			const overridden = yield* runAkua(['workspaces', 'current', '-w', 'ws_flag', '--json'], {
 				env: { HOME: home }
 			});
@@ -390,7 +445,7 @@ hostTests('akua workspaces use', (it) => {
 				source: 'config'
 			});
 			expect(JSON.parse(overridden.stdout).data).toEqual({ id: 'ws_flag', source: 'flag' });
-			expect(saved.requests).toEqual([]);
+			expect(overridden.requests).toEqual([]);
 		}).pipe(Effect.scoped)
 	);
 });
@@ -423,7 +478,7 @@ hostTests('typed flags', (it) => {
 				}
 			);
 
-			const create = created.requests[0];
+			const create = created.requests.find(({ method }) => method === 'POST');
 			expect(create?.method).toBe('POST');
 			expect(create?.url.pathname).toBe('/v1/clusters');
 			expect(create?.body).toEqual({
@@ -432,9 +487,9 @@ hostTests('typed flags', (it) => {
 				region_id: 'reg_1'
 			});
 			expect(create?.headers.authorization).toBe(`Bearer ${TOKEN}`);
-			expect(deleted.requests[0]?.url.pathname).toBe('/v1/installs/inst_1');
-			expect(deleted.requests[0]?.method).toBe('DELETE');
-			expect(deleted.requests[0]?.headers['if-match']).toBe('etag_1');
+			const deletion = deleted.requests.find(({ method }) => method === 'DELETE');
+			expect(deletion?.url.pathname).toBe('/v1/installs/inst_1');
+			expect(deletion?.headers['if-match']).toBe('etag_1');
 		}).pipe(Effect.scoped)
 	);
 
@@ -464,8 +519,12 @@ hostTests('typed flags', (it) => {
 				{ env: { HOME: home }, api: () => ({ status: 202, body: { id: 'op_3', done: false } }) }
 			);
 
-			expect(listed.requests[0]?.url.searchParams.get('limit')).toBe('5');
-			expect(installed.requests[0]?.body).toEqual({
+			expect(
+				listed.requests
+					.find(({ url }) => url.pathname === '/v1/clusters')
+					?.url.searchParams.get('limit')
+			).toBe('5');
+			expect(installed.requests.find(({ method }) => method === 'POST')?.body).toEqual({
 				package_id: 'pkg_1',
 				package_version_pin: { kind: 'latest' },
 				cluster_id: 'clu_1',
@@ -490,7 +549,7 @@ hostTests('typed flags', (it) => {
 				}
 			);
 
-			expect(result.requests[0]?.body).toEqual({
+			expect(result.requests.find(({ method }) => method === 'POST')?.body).toEqual({
 				kind: 'hosted',
 				name: 'from-flag',
 				region_id: 'reg_1'
@@ -513,6 +572,7 @@ hostTests('typed flags', (it) => {
 
 			expect(result.exitCode).toBe(2);
 			expect(result.requests.map(({ method, url }) => [method, url.pathname])).toEqual([
+				['GET', '/v1/workspaces/ws_team'],
 				['GET', '/openapi.json']
 			]);
 			expect(JSON.parse(result.stdout).error).toMatchObject({
@@ -540,6 +600,7 @@ hostTests('typed flags', (it) => {
 
 			expect(result.exitCode).toBe(2);
 			expect(result.requests.map(({ method, url }) => [method, url.pathname])).toEqual([
+				['GET', '/v1/workspaces/ws_team'],
 				['GET', '/openapi.json']
 			]);
 			expect(JSON.parse(result.stdout).error.message).toBe(
@@ -639,7 +700,9 @@ hostTests('output', (it) => {
 				code: 'AKUA_USAGE_ERROR',
 				next_steps: [{ command: 'akua clusters create --help' }]
 			});
-			expect(result.requests).toEqual([]);
+			expect(result.requests.map(({ method, url, body }) => [method, url.href, body])).toEqual([
+				['GET', 'https://api.akua.dev/openapi.json', undefined]
+			]);
 		}).pipe(Effect.scoped)
 	);
 

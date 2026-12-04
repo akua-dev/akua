@@ -2,6 +2,7 @@ import {
 	Effect,
 	type JsonSchema as EffectJsonSchema,
 	Predicate,
+	Result,
 	Schema,
 	SchemaIssue,
 	SchemaRepresentation
@@ -9,7 +10,7 @@ import {
 
 import type { ApiContract, ApiOperation, ApiParameter, JsonSchema } from './contract';
 import { OperationFailure } from './failure';
-import { operationParameters, partitionOf } from './inputs';
+import { type InputFlag, operationInputs, operationParameters, partitionOf } from './inputs';
 import { JsonRecord } from './json';
 
 const LOCATIONS: ReadonlyArray<ApiParameter['in']> = ['path', 'query', 'header'];
@@ -65,6 +66,16 @@ export const ApiRequest = Schema.Struct({
 export type ApiRequest = typeof ApiRequest.Type;
 
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
+const formatSecretIssues = SchemaIssue.makeFormatterStandardSchemaV1({
+	leafHook: (issue) => {
+		if (issue._tag === 'InvalidType') return SchemaIssue.defaultLeafHook(issue);
+		return issue._tag === 'UnexpectedKey' ? 'Unexpected key' : 'Invalid secret field';
+	},
+	checkHook: ({ filter }) =>
+		typeof filter.annotations?.expected === 'string'
+			? `Expected ${filter.annotations.expected}`
+			: 'Invalid secret field'
+});
 
 /**
  * Validates a request envelope against the operation's generated schema,
@@ -74,7 +85,8 @@ const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1();
 export const decodeRequest = Effect.fnUntraced(function* (
 	contract: ApiContract,
 	operation: ApiOperation,
-	input: unknown
+	input: unknown,
+	flags: readonly InputFlag[] = Result.getOrThrow(operationInputs(contract, operation)).flags
 ) {
 	// The generator imports every operation's document, so a failure here is a CLI defect.
 	const schema = yield* Effect.sync(() =>
@@ -85,21 +97,30 @@ export const decodeRequest = Effect.fnUntraced(function* (
 		)
 	);
 	const validated = yield* Schema.decodeUnknownEffect(schema)(input, {
-		onExcessProperty: 'error'
+		onExcessProperty: 'error',
+		reportInput: false
 	}).pipe(
-		Effect.mapError(
-			(error) =>
-				new OperationFailure({
-					operationId: operation.id,
-					reason: 'input',
-					issues: formatIssues(error.issue).issues.map((issue) => ({
-						path: (issue.path ?? []).map((segment) =>
-							String(Predicate.isObject(segment) ? segment.key : segment)
-						),
-						message: issue.message
-					}))
+		Effect.mapError((error) => {
+			const safeIssues = formatSecretIssues(error.issue).issues;
+			return new OperationFailure({
+				operationId: operation.id,
+				reason: 'input',
+				issues: formatIssues(error.issue).issues.map((issue, index) => {
+					const path = (issue.path ?? []).map((segment) =>
+						String(Predicate.isObject(segment) ? segment.key : segment)
+					);
+					// A map key or a schema diagnostic can contain part of the supplied secret.
+					return flags.some(
+						(flag) => flag.secret && partitionOf(flag.target) === path[0] && flag.key === path[1]
+					)
+						? {
+								path: path.slice(0, 2),
+								message: safeIssues[index]?.message ?? 'Invalid secret field'
+							}
+						: { path, message: issue.message };
 				})
-		)
+			});
+		})
 	);
 	return yield* Schema.decodeUnknownEffect(ApiRequest)(validated).pipe(Effect.orDie);
 });

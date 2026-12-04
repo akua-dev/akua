@@ -42,7 +42,13 @@ struct JsonSchema {
     ty: Option<TypeSpec>,
 
     #[serde(default)]
-    properties: std::collections::BTreeMap<String, JsonSchema>,
+    properties: Option<std::collections::BTreeMap<String, JsonSchema>>,
+
+    // Their presence identifies an object root; we do not translate these constraints.
+    #[serde(rename = "additionalProperties")]
+    additional_properties: Option<serde::de::IgnoredAny>,
+    #[serde(rename = "patternProperties")]
+    pattern_properties: Option<serde::de::IgnoredAny>,
 
     #[serde(default)]
     required: Vec<String>,
@@ -105,6 +111,8 @@ pub struct GeneratedKcl {
     /// schema is always named `Values`; nested object schemas are
     /// named `Values<Path>` (e.g. `ValuesImage`, `ValuesImageTag`).
     pub source: String,
+    /// The root object was inferred from keywords without an explicit type.
+    pub inferred: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -136,14 +144,22 @@ pub fn generate_from_bytes(bytes: &[u8]) -> Result<GeneratedKcl, ValuesSchemaErr
 }
 
 fn generate(root: &JsonSchema) -> Result<GeneratedKcl, ValuesSchemaError> {
-    let primary = root.ty.as_ref().and_then(TypeSpec::primary).unwrap_or("");
-    if primary != "object" {
+    let is_object = match &root.ty {
+        Some(ty) => ty.primary() == Some("object"),
+        None => {
+            root.properties.is_some()
+                || root.additional_properties.is_some()
+                || root.pattern_properties.is_some()
+        }
+    };
+    if !is_object {
         return Ok(GeneratedKcl::default());
     }
     let mut gen = SchemaGen::default();
     gen.emit_object(root, "Values")?;
     Ok(GeneratedKcl {
         source: gen.finish(),
+        inferred: root.ty.is_none(),
     })
 }
 
@@ -167,16 +183,16 @@ impl SchemaGen {
             body.push('\n');
         }
 
-        if schema.properties.is_empty() {
+        let Some(properties) = schema.properties.as_ref().filter(|p| !p.is_empty()) else {
             // No declared fields — KCL requires at least one statement
             // in a schema body. Emit a passthrough wildcard dict
             // field; callers can still construct an empty `{}`.
             body.push_str("    _: any = None\n\n");
             self.out.push(body);
             return Ok(());
-        }
+        };
 
-        for (prop_name, prop_schema) in &schema.properties {
+        for (prop_name, prop_schema) in properties {
             self.emit_field(&mut body, name, prop_name, prop_schema, &required)?;
         }
         body.push('\n');
@@ -493,8 +509,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn properties_without_root_type_generate_values() {
+        let out =
+            generate_from_bytes(br#"{"properties":{"replicas":{"type":"integer"}}}"#).unwrap();
+        assert_eq!(out.source, "schema Values:\n    replicas?: int\n\n");
+    }
+
+    #[test]
+    fn empty_object_keywords_still_identify_an_object_root() {
+        for input in [
+            r#"{"properties":{}}"#,
+            r#"{"patternProperties":{}}"#,
+            r#"{"additionalProperties":false}"#,
+        ] {
+            let out = generate_from_bytes(input.as_bytes()).unwrap();
+            assert_eq!(out.source, "schema Values:\n    _: any = None\n\n");
+        }
+        assert!(generate_from_bytes(b"{}").unwrap().source.is_empty());
+    }
+
+    #[test]
     fn non_object_root_produces_empty_output() {
-        let input = br#"{ "type": "string" }"#;
+        let input = br#"{ "type": "string", "properties": {"x": {"type": "string"}} }"#;
         let out = generate_from_bytes(input).unwrap();
         assert_eq!(out.source, "");
     }
@@ -524,6 +560,10 @@ mod tests {
         assert!(out.source.contains("debug: bool = False"), "{}", out.source);
         assert!(out.source.contains("ratio: float = 0.5"), "{}", out.source);
         assert!(out.source.starts_with("schema Values:"));
+        assert_eq!(
+            out.source,
+            "schema Values:\n    debug: bool = False\n    name: str = \"hello\"\n    ratio: float = 0.5\n    replicaCount: int = 1\n\n"
+        );
     }
 
     #[test]

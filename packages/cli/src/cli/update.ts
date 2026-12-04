@@ -30,7 +30,7 @@ const INSTALL_DOCS_URL = 'https://docs.akua.dev/cli#install';
 const HOMEBREW_FORMULA = 'akua-dev/tap/akua';
 const HOMEBREW_UPGRADE = `brew upgrade ${HOMEBREW_FORMULA}`;
 /** How long a saved release check stays current, as in Codex (`updates.rs`). */
-const CHECK_INTERVAL_MS = 20 * 60 * 60 * 1000;
+export const CHECK_INTERVAL_MS = 20 * 60 * 60 * 1000;
 /** The most a command waits, after its own work, for a due release check. */
 const NOTICE_CHECK_BUDGET = '1 second';
 const MAX_METADATA_BYTES = 65_536;
@@ -116,7 +116,12 @@ const LatestReleaseLocation = Schema.String.check(
 		})
 	)
 );
-const decodeLatestReleaseLocation = Schema.decodeUnknownEffect(LatestReleaseLocation);
+const decodeLatestReleaseRedirect = Schema.decodeUnknownEffect(
+	Schema.Struct({
+		status: Schema.Literals([301, 302, 303, 307, 308]),
+		location: LatestReleaseLocation
+	})
+);
 
 /** A GitHub request that did not return the expected release file. */
 class ReleaseDownloadFailure extends Schema.TaggedError<
@@ -159,7 +164,7 @@ const updateError = (
 const CHECK_FAILURE_CODES = {
 	rate_limited: 'AKUA_UPDATE_RATE_LIMITED',
 	http_status: 'AKUA_UPDATE_CHECK_FAILED',
-	unreadable: 'AKUA_UPDATE_CHECK_FAILED',
+	unreadable: 'AKUA_UPDATE_UNREADABLE',
 	unreachable: 'AKUA_UPDATE_NETWORK'
 } satisfies Record<ReleaseCheckFailure['reason'], string>;
 
@@ -248,7 +253,11 @@ const latestVersion = Effect.gen(function* () {
 			`GitHub answered HTTP ${response.status} when asked for the latest akua release. Try again later.`
 		);
 	}
-	return yield* decodeLatestReleaseLocation(response.headers['location']).pipe(
+	return yield* decodeLatestReleaseRedirect({
+		status: response.status,
+		location: response.headers['location']
+	}).pipe(
+		Effect.map((redirect) => redirect.location),
 		Effect.mapError((cause) =>
 			checkFailure(
 				'unreadable',

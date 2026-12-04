@@ -1,12 +1,14 @@
 /// <reference types="bun" />
-import { Effect, FileSystem, Option, Path, Predicate } from "effect"
+import { Effect, FileSystem, Option, Path, Predicate, Schema } from "effect"
 import YAML from "yaml"
 import type { RenderSummary } from "./contract"
-import { HostError, InputsMissing, InputsParseError, osMessage, PackageMissing } from "./errors"
+import { HostError, InputsMissing, InputsParseError, osMessage, PackageMissing, RenderError } from "./errors"
+import { installWrapper, localInstallValues, nativeInstallInputs } from "./install-wrapper"
 import { loadSnapshot } from "./snapshot"
 import { RenderWorker } from "./worker"
 
 export interface RenderRequest {
+  readonly asInstall?: boolean
   /** Path to the Package file (`package.k`). */
   readonly packagePath: string
   /** Explicit inputs file (JSON or YAML); otherwise `inputs.yaml`, then `inputs.example.yaml`. */
@@ -69,14 +71,16 @@ export const summaryHash = (documents: ReadonlyArray<readonly [string, string]>)
   return `sha256:${hasher.digest("hex")}`
 }
 
-export const renderPackage = Effect.fn("renderPackage")(
-  function*(request: RenderRequest) {
+type ResourceRequest = Omit<RenderRequest, "out" | "dryRun">
+
+export const renderPackageResources = Effect.fn("renderPackageResources")(
+  function*(request: ResourceRequest, workspace?: string) {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const worker = yield* RenderWorker
 
-    const packageDir = path.dirname(path.resolve(request.packagePath))
-    const filename = path.basename(request.packagePath)
+    const packageDir = workspace === undefined ? path.dirname(path.resolve(request.packagePath)) : path.resolve(workspace)
+    const filename = path.relative(packageDir, path.resolve(request.packagePath)).split(path.sep).join("/")
     if (!(yield* fs.exists(request.packagePath))) return yield* new PackageMissing({ path: request.packagePath })
     const files = yield* loadSnapshot(packageDir)
     const source = files.get(filename)
@@ -96,11 +100,48 @@ export const renderPackage = Effect.fn("renderPackage")(
       catch: (cause) => new InputsParseError({ path: inputsPath ?? "", message: String(cause) })
     })
 
-    const resources = yield* Effect.scoped(
-      worker.prepare({ workspace: packageDir, filename, files, options: { offline: request.offline } }).pipe(
-        Effect.flatMap((tree) => worker.render({ tree, inputs, strict: request.strict }))
+    const options = { offline: request.offline }
+    return yield* Effect.scoped(Effect.gen(function*() {
+      if (!request.asInstall) {
+        const tree = yield* worker.prepare({ workspace: packageDir, filename, files, options })
+        return yield* worker.render({ tree, inputs, strict: request.strict })
+      }
+      // Resolve the wrapper through the normal dependency path, including the
+      // upstream's own manifest, lockfile, vendored files and cached modules.
+      files.set("package.k", source)
+      const wrapper = installWrapper("local-install", "local-workspace", files, {})
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "akuapkg-install-" })
+      for (const [name, bytes] of wrapper.files) {
+        const target = path.join(root, name)
+        yield* fs.makeDirectory(path.dirname(target), { recursive: true })
+        yield* fs.writeFile(target, bytes)
+      }
+      const tree = yield* worker.prepare({ workspace: root, filename: wrapper.filename, files: wrapper.files, options })
+      const upstream = tree.packages.get("upstream")
+      const schema = upstream?._tag === "PackageTree" && /^schema\s+Input\b/m.test(upstream.source)
+        ? yield* worker.exportSchema({ tree: upstream, filename, format: "json-schema" }).pipe(
+          Effect.flatMap(Schema.decodeUnknownEffect(Schema.JsonObject)),
+          Effect.catchTag("SchemaError", (error) => Effect.fail(new RenderError({ message: error.message })))
+        )
+        : {}
+      const values = yield* Schema.decodeUnknownEffect(Schema.JsonObject)(inputs).pipe(
+        Effect.mapError((error) => new InputsParseError({ path: inputsPath ?? "", message: error.message }))
       )
-    )
+      const reserved = { namespace: "local-install", release_name: "local-install", primary_url: "https://local-install.example/" }
+      return yield* worker.render({
+        tree, strict: request.strict,
+        inputs: { ...wrapper.inputs, upstream: nativeInstallInputs(schema, localInstallValues(schema, values), reserved) }
+      })
+    }))
+  },
+  Effect.mapError(HostError.from)
+)
+
+export const renderPackage = Effect.fn("renderPackage")(
+  function*(request: RenderRequest) {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const resources = yield* renderPackageResources(request)
     const documents = resources.map((resource, index): readonly [string, string] => [
       manifestFilename(index, resource),
       toYaml(resource)

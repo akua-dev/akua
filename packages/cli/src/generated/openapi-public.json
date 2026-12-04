@@ -3231,8 +3231,122 @@
             }
           }
         },
-        "description": "Returns a Stripe embedded Checkout session in setup mode for this account. Cards only: Apple Pay, Google Pay and Link are not offered. The card is verified, not charged. The account becomes `ACTIVE` when Stripe reports the setup complete; on an `ACTIVE` card account the new card replaces the old one. Limited per account; an invoice account answers 409.",
+        "description": "Returns a Stripe embedded Checkout session in setup mode for this account. Cards only: Apple Pay, Google Pay and Link are not offered. The card is verified, not charged. The account becomes `ACTIVE` when the setup completes (`:confirmPaymentSetup`, or Stripe's webhook); on an `ACTIVE` card account the new card replaces the old one. Limited per account; an invoice account answers 409.",
         "summary": "Start adding a card",
+        "x-platform-visibility": "PUBLIC"
+      }
+    },
+    "/billing_accounts/{billing_account}:confirmPaymentSetup": {
+      "post": {
+        "tags": [
+          "Billing accounts"
+        ],
+        "operationId": "billingAccounts.confirmPaymentSetup",
+        "parameters": [
+          {
+            "name": "billing_account",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 54
+            },
+            "required": true
+          },
+          {
+            "name": "akua-context",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 53,
+              "description": "Optional workspace/scope context for the request. Carries a single workspace wire id (`ws_…`) today. Only needed for broad tokens - a workspace-owned token implies its workspace.",
+              "examples": [
+                "ws_j572abc123def4"
+              ]
+            },
+            "required": false
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "BillingAccount",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingAccount"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiBadRequest"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credential may not act in this workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiForbidden"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource was not found in this workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiNotFound"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with existing resource state or immutable intent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiConflict"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiServiceUnavailable"
+                }
+              }
+            }
+          }
+        },
+        "description": "Call when embedded Checkout completes: reads the setup session from Stripe and records its verified card at once, so the account is `ACTIVE` without waiting for Stripe's webhook. Safe to repeat; the webhook for the same session changes nothing afterwards. A session of another account is 404; a session that has not completed is 409.",
+        "summary": "Confirm a card setup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPaymentSetupRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "x-platform-visibility": "PUBLIC"
       }
     },
@@ -6346,6 +6460,111 @@
           },
           "required": true
         },
+        "x-platform-visibility": "PUBLIC"
+      },
+      "get": {
+        "tags": [
+          "packages"
+        ],
+        "operationId": "packages.list",
+        "parameters": [
+          {
+            "name": "akua-context",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 53,
+              "description": "Optional workspace/scope context for the request. Carries a single workspace wire id (`ws_…`) today. Only needed for broad tokens - a workspace-owned token implies its workspace.",
+              "examples": [
+                "ws_j572abc123def4"
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "description": "Pagination cursor from a previous response's `next_cursor`."
+            },
+            "required": false
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "description": "Items per page (1-100, default 50)",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false
+          }
+        ],
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Packages in the Workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspacePackageList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiBadRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiUnauthorized"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credential may not act in this workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiForbidden"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiServiceUnavailable"
+                }
+              }
+            }
+          }
+        },
+        "description": "Returns the Packages owned by the Akua-Context Workspace, ordered by ID, with their versions newest first. Pass next_cursor as cursor to continue.",
+        "summary": "List packages in workspace",
         "x-platform-visibility": "PUBLIC"
       }
     },
@@ -10151,7 +10370,7 @@
             }
           }
         },
-        "description": "Creates a hosted Cluster in a Region or attaches an existing one, and returns the creation Operation. It succeeds once the Cluster is ready, and for a hosted Cluster with `node_pools` once each of those pools is ready too. A hosted Cluster is ready only after its first server joins: while its `state` is `awaiting_node` the Operation keeps running, so pass `node_pools`, create a node pool (`POST /v1/clusters/{id}/node_pools`) or join a server before waiting on it. For an attached Cluster, issue the agent install command next. A `node_pools` entry is checked as `POST /v1/clusters/{id}/node_pools` checks it: an unknown machine type or location is refused here (400, 422) and nothing is accepted. Billing, quota and provider refusals of the pool fail the Operation instead, with the `error.reason` of the node pool create (for example `billing-required`, `quota-exceeded`, `service-disabled`, `provider-refused` or `join-timeout`) and a message that says what to do; the Cluster stays, without that pool. A body with a field it does not have is refused (400). Retry with the same Idempotency-Key to get the same Cluster and Operation; a different body under that key answers 409.",
+        "description": "Creates a hosted Cluster in a Region or attaches an existing one, and returns the creation Operation. It succeeds once the Cluster is ready, and for a hosted Cluster with `node_pools` once each of those pools is ready too. A hosted Cluster is ready only after its first server joins: while its `state` is `awaiting_node` the Operation keeps running, so pass `node_pools`, create a node pool (`POST /v1/clusters/{id}/node_pools`) or join a server before waiting on it. For an attached Cluster, issue the agent install command next. If a hosted Cluster requests `node_pools` and new trial servers are paused for the caller, the request returns 422 (“New trial servers are temporarily unavailable. Try again later, or add your own server.”) before creating a Cluster or Operation. An unknown machine type or location is also refused before acceptance (400, 422). After acceptance, billing, quota or provider refusals during pool creation fail the Operation. Its `error.reason` identifies the failure (for example `billing-required`, `quota-exceeded`, `service-disabled`, `provider-refused` or `join-timeout`) and its message says what to do; the Cluster stays, without that pool. A body with a field it does not have is refused (400). Retry with the same Idempotency-Key to get the same Cluster and Operation; a different body under that key answers 409.",
         "summary": "Create a Cluster",
         "requestBody": {
           "content": {
@@ -22032,7 +22251,8 @@
             "description": "The resolved version, also when `latest` was asked for."
           },
           "payload": {
-            "type": "string"
+            "type": "string",
+            "format": "password"
           }
         },
         "required": [
@@ -22390,7 +22610,8 @@
         "type": "object",
         "properties": {
           "payload": {
-            "type": "string"
+            "type": "string",
+            "format": "password"
           }
         },
         "required": [
@@ -22505,7 +22726,8 @@
             "maxProperties": 64
           },
           "payload": {
-            "type": "string"
+            "type": "string",
+            "format": "password"
           }
         },
         "required": [
@@ -29580,7 +29802,7 @@
                 "enum": [
                   "hosted"
                 ],
-                "description": "Akua runs the control plane in the Region; you add the servers, and the create Operation keeps running until the first one has joined and the Cluster is ready."
+                "description": "Akua runs the control plane in the Region. With `node_pools`, Akua creates the servers too, and the create Operation succeeds once the Cluster and those pools are ready. Without them, you join your own servers, and the create Operation keeps running until the first one has joined and the Cluster is ready."
               },
               "name": {
                 "type": "string",
@@ -29603,7 +29825,7 @@
                   "$ref": "#/components/schemas/InitialNodePool"
                 },
                 "maxItems": 1,
-                "description": "Node pools created with the Cluster, one at launch. Each takes the fields of the node pool create (`machine_type`, `node_count` from 1, `locations`, `image`, `labels`) and its `id`, and stays an ordinary node pool at `/v1/clusters/{id}/node_pools/{id}` that you resize or delete as any other. The Operation succeeds once the Cluster and every one of these pools is ready. Without `node_pools` the Cluster has no servers."
+                "description": "Node pools created with the Cluster, one at launch. Each takes the fields of the node pool create (`machine_type`, `node_count` from 1, `locations`, `image`, `labels`) and an optional `id`, `server-1` when omitted, and stays an ordinary node pool at `/v1/clusters/{id}/node_pools/{id}` that you resize or delete as any other. The Operation succeeds once the Cluster and every one of these pools is ready. Without `node_pools` the Cluster has no servers."
               }
             },
             "required": [
@@ -29678,7 +29900,6 @@
           }
         },
         "required": [
-          "id",
           "machine_type",
           "node_count"
         ],
@@ -29999,6 +30220,7 @@
             "patternProperties": {
               "^[A-Z][A-Z0-9_]{0,62}$": {
                 "type": "string",
+                "format": "password",
                 "minLength": 1,
                 "maxLength": 8192
               }
@@ -31345,6 +31567,123 @@
         ],
         "additionalProperties": false
       },
+      "WorkspacePackageList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 54
+                },
+                "html_url": {
+                  "type": "string",
+                  "description": "Absolute dashboard URL for this resource. OUTPUT_ONLY.",
+                  "format": "uri",
+                  "maxLength": 2048
+                },
+                "workspace_id": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 53
+                },
+                "name": {
+                  "type": "string"
+                },
+                "source": {
+                  "$ref": "#/components/schemas/PackageSource"
+                },
+                "versions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 55,
+                        "description": "The version ID (`pkgv_...`), stable for the Package and version number. OUTPUT_ONLY."
+                      },
+                      "version": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\\+([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?$"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "publishing",
+                          "published",
+                          "failed"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "version",
+                      "status"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "Every version created for the Package, newest first."
+                },
+                "etag": {
+                  "type": "string"
+                },
+                "latest_version": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\\+([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Highest published semantic version, or null until one is published."
+                }
+              },
+              "required": [
+                "id",
+                "html_url",
+                "workspace_id",
+                "name",
+                "source",
+                "versions",
+                "etag",
+                "latest_version"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
       "CreatePackageRequest": {
         "type": "object",
         "properties": {
@@ -31743,7 +32082,8 @@
         "properties": {
           "sensitive_values": {
             "type": "object",
-            "description": "The sensitive configuration values, as a values object holding only those fields. They go to the Install and its vault and are never stored on the draft."
+            "description": "The sensitive configuration values, as a values object holding only those fields. They go to the Install and its vault and are never stored on the draft.",
+            "format": "password"
           }
         },
         "additionalProperties": false
@@ -33403,9 +33743,28 @@
         },
         "additionalProperties": false
       },
+      "ConfirmPaymentSetupRequest": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/StripeCheckoutSessionId"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "additionalProperties": false
+      },
+      "StripeCheckoutSessionId": {
+        "type": "string",
+        "pattern": "^cs_(live|test)_[A-Za-z0-9]{1,250}$"
+      },
       "PaymentSetupSession": {
         "type": "object",
         "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/StripeCheckoutSessionId"
+          },
           "client_secret": {
             "type": "string",
             "minLength": 1,
@@ -33429,6 +33788,7 @@
           }
         },
         "required": [
+          "session_id",
           "client_secret",
           "ui_mode",
           "publishable_key",

@@ -332,6 +332,10 @@ layer(hostLayer)('akua update when GitHub cannot name the latest release', (it) 
 
 	const unreadable: ReadonlyArray<readonly [string, FakeResponse]> = [
 		['no redirect', { text: 'ok', contentType: 'text/html' }],
+		[
+			'a tag Location without a redirect',
+			{ status: 200, text: '', headers: { location: LATEST_TAG_PAGE } }
+		],
 		['no Location', { status: 302, text: '' }],
 		[
 			'a redirect to another repository',
@@ -354,7 +358,7 @@ layer(hostLayer)('akua update when GitHub cannot name the latest release', (it) 
 		Effect.gen(function* () {
 			const error = yield* failureOf(releasesPage(response));
 
-			expect(error.code).toBe('AKUA_UPDATE_CHECK_FAILED');
+			expect(error.code).toBe('AKUA_UPDATE_UNREADABLE');
 			expect(error.message).toContain('did not name a release');
 		})
 	);

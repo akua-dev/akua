@@ -94,3 +94,8 @@ dadf75d93c208fbd8fb4a661bd36ea06e08d79a0:packages/cluster-agent/src/agent-rpcs.t
 a061c25cf5e504f4a6c46b8644fbf0fa7ba78290:packages/cluster-agent/engine/testdata/argo-cd/resource_customizations/kafka.strimzi.io/KafkaBridge/testdata/degraded.yaml:generic-password:20
 a061c25cf5e504f4a6c46b8644fbf0fa7ba78290:packages/cluster-agent/engine/testdata/argo-cd/resource_customizations/kafka.strimzi.io/KafkaBridge/testdata/healthy.yaml:generic-password:20
 a061c25cf5e504f4a6c46b8644fbf0fa7ba78290:packages/cluster-agent/engine/testdata/argo-cd/resource_customizations/kafka.strimzi.io/KafkaBridge/testdata/progressing_noStatus.yaml:generic-password:20
+
+# The OrderDraft stdin test pipes a fake JSON password fixture
+# and asserts the value reaches the request but never stdout/stderr.
+e67348fe0019191602d25acf4c55199778772405:packages/cli/test/api-execution.test.ts:generic-password:577
+e67348fe0019191602d25acf4c55199778772405:packages/cli/test/api-execution.test.ts:generic-password:581

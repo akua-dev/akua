@@ -25,6 +25,8 @@ const account = {
 
 /** The billing account reads: the API answers only when a Workspace context names the Organization. */
 const billingApi: FakeApi = (request) => {
+	if (request.method === 'GET' && request.url.pathname === `/v1/workspaces/${WORKSPACE}`)
+		return { body: { id: WORKSPACE, name: 'Team' } };
 	if (request.headers['akua-context'] === undefined)
 		return {
 			status: 404,
@@ -89,7 +91,10 @@ hostTests('akua billing-accounts', (it) => {
 				api: billingApi
 			});
 			expect(result.exitCode).toBe(0);
-			expect(result.requests[0]?.headers['akua-context']).toBe(WORKSPACE);
+			expect(
+				result.requests.find(({ url }) => url.pathname === `/v1/billing_accounts/${ACCOUNT_ID}`)
+					?.headers['akua-context']
+			).toBe(WORKSPACE);
 		}).pipe(Effect.scoped)
 	);
 });

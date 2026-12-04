@@ -1,11 +1,11 @@
 import { BunCrypto, BunServices } from '@effect/platform-bun';
 import { Console as EffectConsole, Effect, Layer, Option, Ref, Result, type Scope } from 'effect';
-import { CliConfig, CliError, CliOutput, Command, GlobalFlag } from 'effect/cli';
+import { CliConfig, CliError, CliOutput, Command, CommandSpec, GlobalFlag } from 'effect/cli';
 
 import { ApiClient } from '../api/client';
 import type { ApiContract } from '../api/contract';
 import { contract } from '../generated/contract.gen';
-import { runCli } from '../runtime/effect-runtime';
+import { runCli, toCliError } from '../runtime/effect-runtime';
 import { packageCommandError, UsageFailure } from '../runtime/errors';
 import { withCliSurface } from '../runtime/http-client-live';
 import { detectOutputMode, type OutputMode } from '../runtime/mode';
@@ -15,6 +15,8 @@ import { authCommand, authCommands } from './auth';
 import { clusterCredentialCommands } from './clusters';
 import { resourceCommands } from './api-commands';
 import { discoveryCommand } from './discovery';
+import { diagnoseUsageFailure } from './contract-diagnostic';
+import { DiagnosticContract, prepareLiveContract } from './live-contract';
 import { docsCommand, docsHelp } from './docs';
 import { Invocation } from './invocation';
 import { akua } from './root';
@@ -55,7 +57,7 @@ export function akuaCommand(api: ApiContract) {
 export const runAkua = Effect.fn('runAkua')(function* (
 	argv: readonly string[],
 	version: string,
-	api: ApiContract = contract
+	api: ApiContract | { readonly embedded: ApiContract } = { embedded: contract }
 ): Effect.fn.Return<number, never, CliServices> {
 	const console = yield* Console;
 	const detected = yield* Effect.result(
@@ -83,7 +85,7 @@ export const runAkua = Effect.fn('runAkua')(function* (
 const runCommand = Effect.fnUntraced(function* (
 	argv: readonly string[],
 	version: string,
-	api: ApiContract,
+	api: ApiContract | { readonly embedded: ApiContract },
 	mode: OutputMode
 ): Effect.fn.Return<number, never, CliServices | Scope.Scope> {
 	const console = yield* Console;
@@ -106,11 +108,19 @@ const runCommand = Effect.fnUntraced(function* (
 			BunServices.layer
 		)
 	);
-	const outcome = yield* Command.runWith(akuaCommand(api), {
+	// Host applications can pin their own contract, including non-public operations.
+	const active =
+		'embedded' in api
+			? yield* prepareLiveContract(api.embedded).pipe(Effect.provideContext(commandContext))
+			: { api, diagnosis: yield* DiagnosticContract };
+	const source = 'embedded' in api && active.api !== api.embedded ? 'live' : 'embedded';
+	const root = akuaCommand(active.api);
+	const outcome = yield* Command.runWith(root, {
 		version,
 		renderErrors: false
 	})(argv).pipe(
 		Effect.provideService(EffectConsole.Console, captured.console),
+		Effect.provideService(DiagnosticContract, active.diagnosis),
 		Effect.provideContext(commandContext),
 		Effect.result
 	);
@@ -120,12 +130,24 @@ const runCommand = Effect.fnUntraced(function* (
 		const text = captured.text();
 		if (text !== '') {
 			const help = yield* Ref.get(helpPath);
+			if (Option.isSome(help)) {
+				const invalid = yield* groupHelpError(root, help.value, argv, version).pipe(
+					Effect.provideService(EffectConsole.Console, captured.console),
+					Effect.provideContext(commandContext)
+				);
+				if (invalid) return yield* runCli(Effect.fail(invalid), { mode });
+				yield* console.writeStdout(builtInHelp(commandName(help.value), text, mode, source));
+				return 0;
+			}
 			yield* console.writeStdout(
-				Option.isSome(help)
-					? builtInHelp(commandName(help.value), text, mode)
-					: argv.includes('--version') || argv.includes('-v')
-						? builtInOutput('akua --version', text, { version }, mode)
-						: builtInOutput('akua --completions', text, { script: text }, mode)
+				argv.includes('--version') || argv.includes('-v')
+					? builtInOutput(
+							'akua --version',
+							`${text}API contract: ${source}\n`,
+							{ version, contract: source },
+							mode
+						)
+					: builtInOutput('akua --completions', text, { script: text }, mode)
 			);
 		}
 		return yield* Ref.get(exitCode);
@@ -133,16 +155,56 @@ const runCommand = Effect.fnUntraced(function* (
 	const failure = outcome.failure;
 	if (failure._tag === 'ShowHelp' && failure.errors.length === 0) {
 		const text = captured.text();
-		yield* console.writeStdout(builtInHelp(commandName(failure.commandPath), text, mode));
+		yield* console.writeStdout(builtInHelp(commandName(failure.commandPath), text, mode, source));
 		return 0;
 	}
-	return yield* runCli(Effect.fail(usageFailure(failure)), { mode });
+	const error = yield* diagnoseUsageFailure(
+		toCliError(usageFailure(failure)),
+		failure,
+		akuaCommand
+	).pipe(Effect.provideService(DiagnosticContract, active.diagnosis));
+	return yield* runCli(Effect.fail(error), { mode });
 }, Effect.scoped);
 
-/**
- * Help, version, and completion text from effect/cli. JSON mode wraps it so
- * `--json` output always parses; other modes print it as is.
- */
+const helpSetting = GlobalFlag.Setting('help')({ flag: GlobalFlag.Help.flag });
+
+const groupHelpError = Effect.fnUntraced(function* (
+	root: ReturnType<typeof akuaCommand>,
+	path: ReadonlyArray<string>,
+	argv: readonly string[],
+	version: string
+) {
+	const spec = CommandSpec.resolve(root, path);
+	if (Option.isNone(spec) || spec.value.subcommands.length === 0 || spec.value.arguments.length > 0)
+		return;
+
+	// Help actions exit before Effect CLI reports routing errors. Parse group help
+	// with the same grammar but a passive help flag and no command dispatch.
+	const parsed = yield* Command.runWith(
+		root.pipe(
+			Command.withHandler(() => Effect.void),
+			Command.withGlobalFlags([helpSetting])
+		),
+		{
+			version,
+			renderErrors: false
+		}
+	)(argv).pipe(Effect.provideService(CliConfig.CliConfig, { builtIns: [] }), Effect.result);
+	if (
+		Result.isFailure(parsed) &&
+		parsed.failure._tag === 'ShowHelp' &&
+		parsed.failure.errors.some((error) => error._tag === 'UnknownSubcommand')
+	) {
+		const group = commandName(path);
+		const names = spec.value.subcommands.filter((sub) => !sub.unlisted).map((sub) => sub.name);
+		return new UsageFailure({
+			message: `Unknown command for ${group}. Valid subcommands: ${names.join(', ')}.`,
+			help: `${group} --help`
+		});
+	}
+	return undefined;
+});
+
 /** effect/cli's `--help`, also noting which command's help it printed. */
 function recordingHelp(path: Ref.Ref<Option.Option<ReadonlyArray<string>>>) {
 	return GlobalFlag.Action({
@@ -158,8 +220,8 @@ function builtInOutput(command: string, text: string, data: unknown, mode: Outpu
 	return mode === 'json' ? renderSuccess({ command, data }, mode) : text;
 }
 
-function builtInHelp(command: string, text: string, mode: OutputMode): string {
-	const help = `${text}\n${docsHelp}`;
+function builtInHelp(command: string, text: string, mode: OutputMode, source: string): string {
+	const help = `${text}\n${docsHelp}\nAPI contract: ${source}\n`;
 	return builtInOutput(command, help, { help }, mode);
 }
 

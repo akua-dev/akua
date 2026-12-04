@@ -5,9 +5,14 @@ import { resolveBunBinary } from './bun-binary';
 
 export const runAkua = Effect.fn('test.runAkua')(function* (
 	args: readonly string[],
-	env: Record<string, string> = {}
+	env: Record<string, string> = {},
+	stdin?: string
 ) {
-	const childEnv: Record<string, string | undefined> = { ...process.env, ...env };
+	const childEnv: Record<string, string | undefined> = {
+		...process.env,
+		AKUA_NO_LIVE_SPEC: '1',
+		...env
+	};
 	if (!('AKUA_OUTPUT' in env)) delete childEnv.AKUA_OUTPUT;
 	if (!('AKUA_API_TOKEN' in env)) delete childEnv.AKUA_API_TOKEN;
 	if (!('AKUA_CONFIG_DIR' in env)) delete childEnv.AKUA_CONFIG_DIR;
@@ -18,7 +23,7 @@ export const runAkua = Effect.fn('test.runAkua')(function* (
 		ChildProcess.make(resolveBunBinary(), ['src/bin/akua.ts', ...args], {
 			env: childEnv,
 			extendEnv: false,
-			stdin: 'ignore'
+			stdin: stdin === undefined ? 'ignore' : Stream.make(new TextEncoder().encode(stdin))
 		})
 	);
 	const [stdout, stderr, exitCode] = yield* Effect.all(

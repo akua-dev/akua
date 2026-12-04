@@ -2,7 +2,13 @@ import { Effect, Option, Predicate, String } from 'effect';
 
 import type { ApiContract } from '../api/contract';
 import { decodeApiErrorBody, type InputIssue, type OperationFailure } from '../api/failure';
-import { commandPath, CONTEXT_HEADER, findOperation, partitionOf } from '../api/inputs';
+import {
+	commandPath,
+	CONTEXT_HEADER,
+	findOperation,
+	inputFlagName,
+	partitionOf
+} from '../api/inputs';
 import type { CliFailure } from '../runtime/effect-runtime';
 import { AkuaCliError, type NextStep } from '../runtime/errors';
 import { ExitCodes } from '../runtime/exit-codes';
@@ -19,13 +25,17 @@ export const toCliFailure =
 	(failure: OperationFailure | SecureConfigFailure): CliFailure =>
 		failure._tag === 'OperationFailure' ? operationError(failure, context) : failure;
 
-/** Workspace lookups explain their failures as `akua workspaces list` would. */
+/** Report lookup errors in the context of the operation that failed. */
 export const failWorkspaceLookup =
 	(contract: ApiContract) =>
-	(failure: OperationFailure | SecureConfigFailure): Effect.Effect<never, CliFailure> =>
-		findOperation(contract, 'workspaces.list').pipe(
-			Effect.flatMap((list) => Effect.fail(toCliFailure(operationContext(contract, list))(failure)))
+	(failure: OperationFailure | SecureConfigFailure): Effect.Effect<never, CliFailure> => {
+		if (failure._tag === 'SecureConfigFailure') return Effect.fail(failure);
+		return findOperation(contract, failure.operationId).pipe(
+			Effect.flatMap((operation) =>
+				Effect.fail(operationError(failure, operationContext(contract, operation)))
+			)
 		);
+	};
 
 export function operationError(
 	failure: OperationFailure,
@@ -137,7 +147,7 @@ function describeIssue(issue: InputIssue, context: OperationCommandContext): str
 		const required = context.inputs.flags.filter((flag) => flag.target === 'body' && flag.required);
 		return required.length === 0
 			? 'pass the request body as flags (see --help) or with --input'
-			: required.map((flag) => `--${flag.name} is required`).join('; ');
+			: required.map((flag) => `--${inputFlagName(flag)} is required`).join('; ');
 	}
 	if (issue.path.length === 2 && partition === 'path' && key !== undefined) {
 		return `<${key}> ${message}`;
@@ -151,7 +161,7 @@ function describeIssue(issue: InputIssue, context: OperationCommandContext): str
 			key === candidate.key &&
 			partition === partitionOf(candidate.target)
 	);
-	if (flag !== undefined) return `--${flag.name} ${message}`;
+	if (flag !== undefined) return `--${inputFlagName(flag)} ${message}`;
 	return issue.path.length === 0 ? message : `${issue.path.join('.')}: ${message}`;
 }
 
@@ -172,7 +182,7 @@ function rejectedFields(failure: OperationFailure, context: OperationCommandCont
 				const message = error.message.endsWith('received undefined')
 					? 'is required'
 					: error.message;
-				return [`${flag === undefined ? field : `--${flag.name}`} ${message}`];
+				return [`${flag === undefined ? field : `--${inputFlagName(flag)}`} ${message}`];
 			})
 	});
 }

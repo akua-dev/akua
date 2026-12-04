@@ -501,6 +501,17 @@ export const contract: ApiContract = {
 			"required": false,
 			"schema": {
 				"type": "string",
+				"minLength": 1,
+				"maxLength": 512,
+				"description": "Pagination cursor from a previous response's `next_cursor`."
+			}
+		},
+		"query:cursor:5": {
+			"name": "cursor",
+			"in": "query",
+			"required": false,
+			"schema": {
+				"type": "string",
 				"maxLength": 128
 			}
 		},
@@ -811,6 +822,23 @@ export const contract: ApiContract = {
 				"required": true,
 				"schema": {
 					"$ref": "#/$defs/CloseBillingAccountRequest"
+				}
+			}
+		},
+		{
+			"id": "billingAccounts.confirmPaymentSetup",
+			"method": "POST",
+			"path": "/billing_accounts/{billing_account}:confirmPaymentSetup",
+			"summary": "Confirm a card setup",
+			"auth": true,
+			"parameters": [
+				"path:billing_account",
+				"header:akua-context"
+			],
+			"body": {
+				"required": true,
+				"schema": {
+					"$ref": "#/$defs/ConfirmPaymentSetupRequest"
 				}
 			}
 		},
@@ -1982,6 +2010,18 @@ export const contract: ApiContract = {
 			]
 		},
 		{
+			"id": "packages.list",
+			"method": "GET",
+			"path": "/packages",
+			"summary": "List packages in workspace",
+			"auth": true,
+			"parameters": [
+				"header:akua-context",
+				"query:cursor:4",
+				"query:limit"
+			]
+		},
+		{
 			"id": "packages.listGrants",
 			"method": "GET",
 			"path": "/packages/{id}/grants",
@@ -2150,7 +2190,7 @@ export const contract: ApiContract = {
 			"auth": true,
 			"parameters": [
 				"header:akua-context",
-				"query:cursor:4"
+				"query:cursor:5"
 			]
 		},
 		{
@@ -2993,7 +3033,8 @@ export const contract: ApiContract = {
 			"type": "object",
 			"properties": {
 				"payload": {
-					"type": "string"
+					"type": "string",
+					"format": "password"
 				}
 			},
 			"required": [
@@ -3149,7 +3190,7 @@ export const contract: ApiContract = {
 							"enum": [
 								"hosted"
 							],
-							"description": "Akua runs the control plane in the Region; you add the servers, and the create Operation keeps running until the first one has joined and the Cluster is ready."
+							"description": "Akua runs the control plane in the Region. With `node_pools`, Akua creates the servers too, and the create Operation succeeds once the Cluster and those pools are ready. Without them, you join your own servers, and the create Operation keeps running until the first one has joined and the Cluster is ready."
 						},
 						"name": {
 							"type": "string",
@@ -3169,7 +3210,7 @@ export const contract: ApiContract = {
 								"$ref": "#/$defs/InitialNodePool"
 							},
 							"maxItems": 1,
-							"description": "Node pools created with the Cluster, one at launch. Each takes the fields of the node pool create (`machine_type`, `node_count` from 1, `locations`, `image`, `labels`) and its `id`, and stays an ordinary node pool at `/v1/clusters/{id}/node_pools/{id}` that you resize or delete as any other. The Operation succeeds once the Cluster and every one of these pools is ready. Without `node_pools` the Cluster has no servers."
+							"description": "Node pools created with the Cluster, one at launch. Each takes the fields of the node pool create (`machine_type`, `node_count` from 1, `locations`, `image`, `labels`) and an optional `id`, `server-1` when omitted, and stays an ordinary node pool at `/v1/clusters/{id}/node_pools/{id}` that you resize or delete as any other. The Operation succeeds once the Cluster and every one of these pools is ready. Without `node_pools` the Cluster has no servers."
 						}
 					},
 					"required": [
@@ -3208,6 +3249,18 @@ export const contract: ApiContract = {
 					"additionalProperties": false
 				}
 			]
+		},
+		"ConfirmPaymentSetupRequest": {
+			"type": "object",
+			"properties": {
+				"session_id": {
+					"$ref": "#/$defs/StripeCheckoutSessionId"
+				}
+			},
+			"required": [
+				"session_id"
+			],
+			"additionalProperties": false
 		},
 		"ConnectionId": {
 			"type": "string",
@@ -3775,7 +3828,8 @@ export const contract: ApiContract = {
 					"maxProperties": 64
 				},
 				"payload": {
-					"type": "string"
+					"type": "string",
+					"format": "password"
 				}
 			},
 			"required": [
@@ -4044,7 +4098,6 @@ export const contract: ApiContract = {
 				}
 			},
 			"required": [
-				"id",
 				"machine_type",
 				"node_count"
 			],
@@ -4583,7 +4636,8 @@ export const contract: ApiContract = {
 			"properties": {
 				"sensitive_values": {
 					"type": "object",
-					"description": "The sensitive configuration values, as a values object holding only those fields. They go to the Install and its vault and are never stored on the draft."
+					"description": "The sensitive configuration values, as a values object holding only those fields. They go to the Install and its vault and are never stored on the draft.",
+					"format": "password"
 				}
 			},
 			"additionalProperties": false
@@ -4857,6 +4911,7 @@ export const contract: ApiContract = {
 					"patternProperties": {
 						"^[A-Z][A-Z0-9_]{0,62}$": {
 							"type": "string",
+							"format": "password",
 							"minLength": 1,
 							"maxLength": 8192
 						}
@@ -4917,6 +4972,10 @@ export const contract: ApiContract = {
 				"bindings"
 			],
 			"additionalProperties": false
+		},
+		"StripeCheckoutSessionId": {
+			"type": "string",
+			"pattern": "^cs_(live|test)_[A-Za-z0-9]{1,250}$"
 		},
 		"TestIamPermissionsRequest": {
 			"type": "object",

@@ -68,14 +68,42 @@ export const savedWorkspace: Effect.Effect<
 /** A workspace wire ID; anything else is a slug or name to look up. */
 export const isWorkspaceId = (reference: string) => reference.startsWith('ws_');
 
-/** A `ws_...` ID is used as given; a slug or name is looked up among the caller's workspaces. */
-export const resolveWorkspaceId = Effect.fnUntraced(function* (
+/** Verify persisted IDs with the current credential before using them as an implicit target. */
+export const resolveWorkspace = Effect.fnUntraced(function* (
 	contract: ApiContract,
 	selection: WorkspaceSelection
 ) {
-	if (isWorkspaceId(selection.reference)) return selection.reference;
-	return (yield* findWorkspace(contract, selection.reference)).id;
+	if (selection.source === 'config') {
+		const operation = yield* findOperation(contract, 'workspaces.get');
+		const request = yield* decodeRequest(contract, operation, {
+			path: { id: selection.reference }
+		});
+		yield* (yield* ApiClient).execute(operation, request).pipe(
+			Effect.mapError((error) =>
+				error._tag === 'OperationFailure' &&
+				error.reason === 'api' &&
+				(error.status === 403 || error.status === 404)
+					? new OperationFailure({
+							operationId: operation.id,
+							reason: 'workspace',
+							detail: `Saved Workspace ${selection.reference} is missing or inaccessible. Run akua workspaces use <name|id> or pass -w <name|id>.`,
+							cause: error
+						})
+					: error
+			)
+		);
+	}
+	if (selection.source === 'config' || isWorkspaceId(selection.reference)) {
+		return {
+			id: selection.reference,
+			...(selection.name === undefined ? {} : { name: selection.name })
+		};
+	}
+	return yield* findWorkspace(contract, selection.reference);
 });
+
+export const resolveWorkspaceId = (contract: ApiContract, selection: WorkspaceSelection) =>
+	resolveWorkspace(contract, selection).pipe(Effect.map((workspace) => workspace.id));
 
 const WorkspacePage = Schema.Struct({
 	data: Schema.Array(

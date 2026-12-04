@@ -8,7 +8,7 @@
 //! Mirroring how `import charts.webapp` reaches a synthesized
 //! `Chart`/`Values` + `webapp.template(...)` shape, we emit a stub
 //! `<alias>.k` per Akua-package dep containing the upstream's
-//! `import` and `schema` declarations + a `render` lambda that
+//! schemas, their module bindings and imports, and a `render` lambda that
 //! dispatches to `kcl_plugin.pkg.render` with the alias hardcoded.
 //! Stubs mount at `/akua-pkgs` inside the worker; the consumer writes
 //!
@@ -21,13 +21,7 @@
 //! real `package.k` from disk and renders it through `PackageK::render`.
 //! The stub is for compile-time type reach only.
 
-/// Textually extract schema declarations from a `package.k` source.
-///
-/// Keeps imports referenced by surviving schema type surfaces and
-/// every `schema NAME:` block (body recognised by indentation; the
-/// block ends at the next non-blank non-indented non-comment line).
-/// Drops top-level assignments and free expressions — those are the
-/// bodies that would otherwise execute at import time.
+/// Extract schemas and the private module bindings their definitions use.
 ///
 /// Best-effort; does not parse KCL. Relies on the indentation
 /// convention every Package.k follows. The resulting stub still goes
@@ -36,63 +30,96 @@
 pub fn extract_schemas(source: &str) -> String {
     let source = crate::package_k::strip_akua_decorators(source);
     let mut imports = Vec::new();
-    let mut schemas = String::new();
-    let mut in_schema = false;
-
+    let mut render_names = std::collections::HashSet::from(["option", "_pkg"]);
+    let mut blocks: Vec<(bool, String)> = Vec::new();
+    let mut bindings = std::collections::HashMap::<&str, Vec<usize>>::new();
     for line in source.lines() {
-        let trimmed_start = line.trim_start();
-        let is_blank = trimmed_start.is_empty();
-        let is_indented = line.starts_with(' ') || line.starts_with('\t');
-        let is_comment = trimmed_start.starts_with('#');
-
-        if in_schema {
-            if is_blank || is_indented || is_comment {
-                schemas.push_str(line);
-                schemas.push('\n');
-                continue;
-            }
-            in_schema = false;
-        }
-
-        if is_blank {
-            // Compress runs of blank lines into one separator.
-            if !schemas.ends_with("\n\n") {
-                schemas.push('\n');
+        if line.starts_with(char::is_whitespace)
+            || line.is_empty()
+            || line.starts_with(['#', ']', '}', ')'])
+        {
+            if let Some((_, block)) = blocks.last_mut() {
+                block.push_str(line);
+                block.push('\n');
             }
             continue;
         }
-
-        if !is_indented {
-            if trimmed_start.starts_with("import ") {
-                // `charts.*` imports are per-render synthetic modules that
-                // only exist in the render context of the package that
-                // declares the dep — they are never available in the
-                // consumer's stub-compilation context. Drop them: chart
-                // imports are only used in body code (`resources = …`),
-                // never in schema type definitions, so the stub doesn't
-                // need them for type-checking on the consumer side.
-                if trimmed_start.starts_with("import charts.") {
-                    continue;
+        let is_schema = line.starts_with("schema ") || line.starts_with("protocol ");
+        if let Some(target) = line.strip_prefix("import ") {
+            if let Some(alias) = imported_name(line) {
+                let module = target.trim_start();
+                if ["akua.", "charts.", "pkgs.", "kcl_plugin."]
+                    .iter()
+                    .any(|prefix| module.starts_with(prefix))
+                {
+                    render_names.insert(alias);
                 }
-                if let Some(alias) = imported_name(trimmed_start) {
+                if !module.starts_with("charts.") {
                     imports.push((line, alias));
                 }
-                continue;
             }
-            if trimmed_start.starts_with("schema ") || trimmed_start.starts_with("protocol ") {
-                in_schema = true;
-                schemas.push_str(line);
-                schemas.push('\n');
-                continue;
+        } else if let Some(end) = line.find(|c: char| !c.is_alphanumeric() && c != '_') {
+            if line.starts_with('_') && line[end..].trim_start().starts_with([':', '=']) {
+                bindings.entry(&line[..end]).or_default().push(blocks.len());
             }
         }
-        // Top-level assignments, expressions, decorator-only lines:
-        // drop. Schemas + imports are the only things that survive.
+        blocks.push((is_schema, format!("{line}\n")));
     }
 
+    let mut pending: Vec<_> = blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, (keep, _))| *keep)
+        .map(|(i, _)| i)
+        .collect();
+    while let Some(index) = pending.pop() {
+        let block = &blocks[index].1;
+        // A schema attribute shadows a module binding with the same name.
+        // Pulling in the latter can accidentally evaluate the render body.
+        let fields: std::collections::HashSet<_> = block
+            .lines()
+            .filter(|_| block.starts_with("schema ") || block.starts_with("protocol "))
+            .filter_map(|line| line.trim_start().split_once(':'))
+            .map(|(field, _)| field.trim_end().trim_end_matches('?'))
+            .collect();
+        let mut dependencies = Vec::new();
+        for name in references(block, false) {
+            if fields.contains(name) {
+                continue;
+            }
+            if let Some(indices) = bindings.remove(name) {
+                // Reassignments define one value. Dropping only the unsafe
+                // assignment would silently validate with an earlier value.
+                let uses_render_api = indices.iter().any(|&i| {
+                    let source = &blocks[i].1;
+                    references(source, false)
+                        .iter()
+                        .any(|name| render_names.contains(name))
+                        || (source.contains("${")
+                            && source
+                                .split(|c| !is_identifier_char(Some(c)))
+                                .any(|word| render_names.contains(word)))
+                });
+                if !uses_render_api {
+                    dependencies.extend(indices);
+                }
+            }
+        }
+        for dep in dependencies {
+            blocks[dep].0 = true;
+            pending.push(dep);
+        }
+    }
+    let schemas: String = blocks
+        .into_iter()
+        .filter(|(keep, _)| *keep)
+        .map(|(_, block)| block)
+        .collect();
+
     let mut out = String::new();
+    let modules: std::collections::HashSet<_> = references(&schemas, true).into_iter().collect();
     for (line, alias) in imports {
-        if contains_module_reference(&schemas, alias) {
+        if modules.contains(alias) {
             out.push_str(line);
             out.push('\n');
         }
@@ -107,6 +134,40 @@ pub fn extract_schemas(source: &str) -> String {
     out
 }
 
+/// Bare identifiers in expressions, excluding field labels, member accesses,
+/// comments and literal text. Treating names before `:` as labels also
+/// misses reads in slice bounds and conditional attributes.
+fn references(source: &str, qualified_only: bool) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut index = 0;
+    while index < source.len() {
+        let rest = &source[index..];
+        let ch = rest.chars().next().unwrap();
+        if ch == '#' {
+            index += rest.find('\n').unwrap_or(rest.len());
+        } else if ch == '"' || ch == '\'' {
+            index = skip_string_literal(source, index, ch);
+        } else if is_identifier_char(Some(ch)) {
+            let len = rest
+                .find(|c| !is_identifier_char(Some(c)))
+                .unwrap_or(rest.len());
+            let suffix = &rest[len..];
+            let is_reference = if qualified_only {
+                suffix.starts_with('.')
+            } else {
+                !suffix.trim_start().starts_with(':')
+            };
+            if is_reference && !source[..index].ends_with('.') {
+                names.push(&rest[..len]);
+            }
+            index += len;
+        } else {
+            index += ch.len_utf8();
+        }
+    }
+    names
+}
+
 fn imported_name(import_line: &str) -> Option<&str> {
     let without_comment = import_line.split('#').next()?.trim();
     let import_target = without_comment.strip_prefix("import ")?.trim();
@@ -117,30 +178,6 @@ fn imported_name(import_line: &str) -> Option<&str> {
         .split_whitespace()
         .next()
         .and_then(|module| module.rsplit('.').next())
-}
-
-fn contains_module_reference(source: &str, identifier: &str) -> bool {
-    let mut index = 0;
-    while index < source.len() {
-        let rest = &source[index..];
-        if rest.starts_with('#') {
-            index += rest.find('\n').unwrap_or(rest.len());
-            continue;
-        }
-        if let Some(quote) = rest.chars().next().filter(|ch| *ch == '"' || *ch == '\'') {
-            index = skip_string_literal(source, index, quote);
-            continue;
-        }
-        if rest.starts_with(identifier) {
-            let before = source[..index].chars().next_back();
-            let after = source[index + identifier.len()..].chars().next();
-            if !is_identifier_char(before) && after == Some('.') {
-                return true;
-            }
-        }
-        index += rest.chars().next().map(char::len_utf8).unwrap_or(1);
-    }
-    false
 }
 
 fn is_identifier_char(ch: Option<char>) -> bool {
@@ -223,6 +260,68 @@ fn source_declares_input_schema(stub_source: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imported_schema_checks_can_call_private_helpers() {
+        let upstream = r#"
+import akua.ctx
+import regex
+
+_refused = [
+    "extraDeploy"
+]
+_refused_keys = lambda values: {str:any} -> [str] {
+    [name for name in values if name in _refused and regex.match(name, "^extra")]
+}
+schema Input:
+    values: {str:any} = {}
+    check:
+        len(_refused_keys(values)) == 0, "refused chart value keys"
+
+input: Input = ctx.input()
+values = input.values
+name = input.values["extraDeploy"]
+resources = []
+"#;
+        let stub = build_stub_module("upstream", upstream);
+        assert!(!stub.contains("ctx.input()"));
+        assert!(!stub.contains("values = input."));
+        assert!(!stub.contains("name = input."));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("kcl.mod"), "[package]\nname = \"pkgs\"\n").unwrap();
+        std::fs::write(dir.path().join("upstream.k"), stub).unwrap();
+        let evaluate = |values: &str| {
+            crate::package_k::eval_source_full_with_pkgs(
+                &dir.path().join("wrapper.k"),
+                &format!(
+                    "import pkgs.upstream\nvalidated = upstream.Input {{ values = {values} }}"
+                ),
+                &serde_yaml::Value::Null,
+                None,
+                &Default::default(),
+                Some(dir.path()),
+            )
+        };
+        evaluate("{}").unwrap();
+        let error = evaluate("{extraDeploy = True}").unwrap_err().to_string();
+        assert!(error.contains("refused chart value keys"), "{error}");
+    }
+
+    #[test]
+    fn omits_private_bindings_that_use_render_apis() {
+        let schema = "schema Input:\n    count: int = _count\n";
+        for rhs in [
+            "ambient.input()",
+            "option(\"input\")",
+            "dep.render({})",
+            "\"${option('input')}\"",
+        ] {
+            let source = format!(
+                "import akua.ctx as ambient\nimport pkgs.other as dep\n_count = 1\n_count = {rhs}\n{schema}"
+            );
+            assert_eq!(extract_schemas(&source), schema);
+        }
+    }
 
     #[test]
     fn keeps_schema_blocks_and_schema_referenced_imports() {

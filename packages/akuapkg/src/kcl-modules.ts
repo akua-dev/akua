@@ -138,8 +138,10 @@ const typedValues = Effect.fnUntraced(function*(chart: ResolvedDependency) {
 })
 
 /** The previous release's generated chart module, byte for byte except `path`. */
-const chartModule = (name: string, digest: string, values: string | undefined) => {
-  const typed = values !== undefined && values !== ""
+const chartModule = (name: string, digest: string, values: { source: string; inferred: boolean } | undefined) => {
+  // Existing typed charts retain their contract. For newly inferred schemas,
+  // authors opt into field checking by constructing Values at the call site.
+  const typed = values !== undefined && !values.inferred
   return `# Auto-generated per-render from akua.toml dep \`${name}\`.\n` +
     "# slice C: exposes `path`, `sha256`, `Values`, and a\n" +
     "# pre-filled `template` callable. Regenerated every render.\n" +
@@ -149,17 +151,17 @@ const chartModule = (name: string, digest: string, values: string | undefined) =
     `path: str = ${kclStringLiteral(chartReference(name))}\n` +
     `sha256: str = "${digest}"\n` +
     "\n" +
-    (typed ? `# Typed Values schema, generated from values.schema.json.\n${values}\n` : "") +
+    (values === undefined ? "" : `# Typed Values schema, generated from values.schema.json.\n${values.source}\n`) +
     "schema TemplateOpts:\n" +
-    (typed ? "    values: Values\n" : "    values: {str:} = {}\n") +
+    (typed ? "    values: Values\n" : values?.inferred ? "    values: {str:} | Values = {}\n" : "    values: {str:} = {}\n") +
     "    release: str = \"release\"\n" +
     "    namespace: str = \"default\"\n" +
     "\n" +
     (typed ? "template = lambda opts: TemplateOpts -> [{str:}] {\n" : "template = lambda opts: TemplateOpts = TemplateOpts {} -> [{str:}] {\n") +
-    (typed ? "    _flat = {**opts.values}\n" : "") +
+    (values === undefined ? "" : "    _flat = {**opts.values}\n") +
     "    _helm.template(_helm.Template {\n" +
     "        chart = path\n" +
-    (typed ? "        values = _flat\n" : "        values = opts.values\n") +
+    (values === undefined ? "        values = opts.values\n" : "        values = _flat\n") +
     "        release = opts.release\n" +
     "        namespace = opts.namespace\n" +
     "    })\n" +

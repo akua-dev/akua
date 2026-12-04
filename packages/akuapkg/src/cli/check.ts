@@ -9,6 +9,7 @@ import {
 } from "../contract"
 import { parseLock } from "../lockfile"
 import { parseManifest } from "../manifest"
+import { renderPackageResources } from "../render"
 import type { LintIssue } from "../schemas"
 import { sensitiveChecks } from "../sensitive-checks"
 import { bareTree, RenderWorker } from "../worker"
@@ -28,7 +29,7 @@ const passed = (name: CheckResult["name"]): CheckResult => ({ name, ok: true })
 const failed = (name: CheckResult["name"], error: string, issues?: ReadonlyArray<LintIssue>): CheckResult => ({
   name,
   ok: false,
-  error,
+  error: Bun.stripANSI(error),
   ...(issues === undefined || issues.length === 0 ? {} : { issues })
 })
 
@@ -142,7 +143,7 @@ const checkPackage = Effect.fnUntraced(function*(
 /**
  * The one fast local check: the manifest, the lockfile and the Package
  * (KCL syntax and imports, and `check:` blocks that read a sensitive input),
- * and the Package's input contract, without running anything. The
+ * and the Package's input contract, followed by an offline Install render. The
  * Package's imports resolve against its dependencies (offline), so
  * `import charts.<name>` does not fail a check.
  */
@@ -189,10 +190,20 @@ export const check = (context: VerbContext) =>
         }
         if (Option.isSome(source)) {
           const result = yield* checkPackage({ workspace: flags.dir, packagePath, source: source.value }).pipe(
-            Effect.map(({ issues, inputs }) => ({
-              check: issues.length === 0 ? passed("package") : failed("package", `${issues.length} lint issue(s)`, issues),
-              inputs
-            })),
+            Effect.flatMap(({ issues, inputs }) => {
+              if (issues.length > 0) {
+                return Effect.succeed({ check: failed("package", `${issues.length} lint issue(s)`, issues), inputs })
+              }
+              return renderPackageResources({
+                asInstall: true, packagePath, inputsPath: Option.none(), strict: false, offline: true
+              }, flags.dir).pipe(
+                Effect.as({ check: passed("package"), inputs }),
+                Effect.catchIf(
+                  (error) => error.reason._tag === "RenderError",
+                  (error) => Effect.succeed({ check: failed("package", error.message), inputs })
+                )
+              )
+            }),
             Effect.catchTag("RenderError", (error) => Effect.succeed({ check: failed("package", error.message), inputs: undefined })),
             Effect.provide(context.services),
             Effect.mapError(reportable)
@@ -208,5 +219,5 @@ export const check = (context: VerbContext) =>
       })
     )
   ).pipe(Command.withDescription(
-    "Fast local check: manifest, lockfile, KCL syntax and imports, checks that read a sensitive input, and the Package's input contract (sensitive and install-provided inputs)"
+    "Check the manifest, lockfile and input contract, then render offline through the Install wrapper using inputs.yaml, inputs.example.yaml or schema defaults"
   ))

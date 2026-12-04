@@ -49,8 +49,10 @@ export interface RunOptions {
 	readonly contract?: ApiContract;
 	readonly env?: Readonly<Record<string, string>>;
 	readonly api?: FakeApi;
+	readonly httpClientLayer?: Layer.Layer<HttpClient.HttpClient>;
 	/** `--input` sources by name (`-` is stdin). */
 	readonly inputs?: Readonly<Record<string, string>>;
+	readonly publicInput?: PublicInput['Service'];
 	/** Pretend stdout is a terminal (human mode unless flags or env say otherwise). */
 	readonly tty?: boolean;
 	/** The CLI version under test; defaults to the source build's. */
@@ -163,7 +165,7 @@ export const runAkua = Effect.fnUntraced(function* (
 	);
 
 	const services = Layer.mergeAll(
-		Layer.succeed(HttpClient.HttpClient, httpClient),
+		options.httpClientLayer ?? Layer.succeed(HttpClient.HttpClient, httpClient),
 		Layer.succeed(Console, {
 			stdoutIsTTY: options.tty === true,
 			stdinIsTTY: options.tty === true,
@@ -171,18 +173,23 @@ export const runAkua = Effect.fnUntraced(function* (
 			writeStderr: (value) => Ref.update(stderr, (all) => all + value),
 			writeStdoutBytes: (value) => Ref.update(stdoutBytes, (all) => concat(all, value))
 		}),
-		Layer.succeed(PublicInput, {
-			read: (source) => {
-				const text = options.inputs?.[source];
-				return text === undefined ? Effect.fail(new PublicInputFailure({})) : Effect.succeed(text);
-			},
-			readBytes: (source) => {
-				const text = options.inputs?.[source];
-				return text === undefined
-					? Effect.fail(new PublicInputFailure({}))
-					: Effect.succeed(new TextEncoder().encode(text));
+		Layer.succeed(
+			PublicInput,
+			options.publicInput ?? {
+				read: (source) => {
+					const text = options.inputs?.[source];
+					return text === undefined
+						? Effect.fail(new PublicInputFailure({}))
+						: Effect.succeed(text);
+				},
+				readBytes: (source) => {
+					const text = options.inputs?.[source];
+					return text === undefined
+						? Effect.fail(new PublicInputFailure({}))
+						: Effect.succeed(new TextEncoder().encode(text));
+				}
 			}
-		}),
+		),
 		Layer.succeed(PublicOutput, {
 			writeFile: (path, bytes) =>
 				Stream.runCollect(bytes).pipe(
@@ -218,11 +225,18 @@ export const runAkua = Effect.fnUntraced(function* (
 	);
 
 	const invocation = yield* Layer.build(services);
-	const exitCode = yield* runProgram(argv, options.version ?? VERSION, options.contract).pipe(
+	const exitCode = yield* runProgram(
+		argv,
+		options.version ?? VERSION,
+		options.contract && { embedded: options.contract }
+	).pipe(
 		Effect.provideContext(invocation),
 		Effect.provideService(
 			ConfigProvider.ConfigProvider,
-			ConfigProvider.fromEnvRecord({ ...options.env })
+			ConfigProvider.fromEnvRecord({
+				...(options.installation ? { AKUA_NO_LIVE_SPEC: '1' } : { AKUA_NO_UPDATE_CHECK: '1' }),
+				...options.env
+			})
 		)
 	);
 	return {

@@ -260,7 +260,7 @@ export const SecureConfigLayer = Layer.effect(
 	})
 );
 
-const publicInputLayer = Layer.effect(
+export const PublicInputLayer = Layer.effect(
 	PublicInput,
 	Effect.gen(function* () {
 		const fs = yield* FileSystem.FileSystem;
@@ -395,7 +395,7 @@ export function CliLive(
 		processLayer,
 		consoleLayer,
 		SecureConfigLayer,
-		publicInputLayer,
+		PublicInputLayer,
 		publicOutputLayer,
 		KubeconfigLayer,
 		InstallationLive({

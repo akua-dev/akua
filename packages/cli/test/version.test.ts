@@ -49,6 +49,8 @@ layer(BunServices.layer)('one version for akua-dev/akua', (it) => {
 			const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 			const child = yield* spawner.spawn(
 				ChildProcess.make(resolveBunBinary(), ['src/bin/akua.ts', '--version', '--json'], {
+					env: { AKUA_NO_LIVE_SPEC: '1' },
+					extendEnv: true,
 					stdin: 'ignore'
 				})
 			);
