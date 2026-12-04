@@ -229,7 +229,7 @@ const checkFailure = (reason: ReleaseCheckFailure['reason'], message: string, ca
 const latestVersion = Effect.gen(function* () {
 	const client = yield* HttpClient.HttpClient;
 	const response = yield* client
-		.execute(HttpClientRequest.get(RELEASES_URL))
+		.execute(HttpClientRequest.head(RELEASES_URL))
 		.pipe(
 			Effect.mapError((cause) =>
 				checkFailure(
@@ -239,9 +239,13 @@ const latestVersion = Effect.gen(function* () {
 				)
 			)
 		);
-	if (response.status === 403 || response.status === 429) {
+	const wait = response.headers['retry-after'];
+	if (
+		response.status === 429 ||
+		(response.status === 403 &&
+			(wait !== undefined || response.headers['x-ratelimit-remaining'] === '0'))
+	) {
 		// Retry-After may also be an HTTP date, which is not a number of seconds to print.
-		const wait = response.headers['retry-after'];
 		return yield* checkFailure(
 			'rate_limited',
 			`GitHub rate limited the request for the latest akua release (HTTP ${response.status}), usually because many people share your network address. ${wait !== undefined && /^\d+$/.test(wait) ? `Try again in ${wait} seconds` : 'Try again later'}.`

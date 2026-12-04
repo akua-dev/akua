@@ -1,6 +1,6 @@
 module kustomize-engine-wasm
 
-go 1.27.3
+go 1.27.4
 
 require (
 	sigs.k8s.io/kustomize/api v0.21.3

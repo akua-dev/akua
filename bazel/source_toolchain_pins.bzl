@@ -1,19 +1,19 @@
-"""Pinned upstream Go 1.27.3 archives (Linux ZIP verified via Go's checksum database)."""
+"""Pinned upstream Go 1.27.4 archives (Linux ZIP verified via Go's checksum database)."""
 
 SOURCE_TOOLCHAIN_PINS = {
     "go": {
         "aarch64-apple-darwin": {
-            "sha256": "dd3908cf20959d798c1e06ebe5b72213f0505ce01373b40ce3110975a6cd99c2",
-            "url": "https://go.dev/dl/go1.27.3.darwin-arm64.tar.gz",
+            "sha256": "91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4",
+            "url": "https://go.dev/dl/go1.27.4.darwin-arm64.tar.gz",
         },
         "x86_64-apple-darwin": {
-            "sha256": "b6f8e931e4ab497fcde6da8ae4499a58f9d258e55c8a80824a516eae5950a750",
-            "url": "https://go.dev/dl/go1.27.3.darwin-amd64.tar.gz",
+            "sha256": "2b799377704ef12db39bd254995d5c348c9cc8d86562ca817724390e56c38f43",
+            "url": "https://go.dev/dl/go1.27.4.darwin-amd64.tar.gz",
         },
         "x86_64-unknown-linux-gnu": {
-            "sha256": "af4c06478303fdd1bfb335fab86c7ccb9b12e529044a946a16a1c4bcc779f8d7",
-            "strip_prefix": "golang.org/toolchain@v0.0.1-go1.27.3.linux-amd64",
-            "url": "https://proxy.golang.org/golang.org/toolchain/@v/v0.0.1-go1.27.3.linux-amd64.zip",
+            "sha256": "7ecd542f86ccbbb5017de33ac529872bc48c71f4edb658d63a18d2206f482b9b",
+            "strip_prefix": "golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64",
+            "url": "https://proxy.golang.org/golang.org/toolchain/@v/v0.0.1-go1.27.4.linux-amd64.zip",
         },
     },
 }

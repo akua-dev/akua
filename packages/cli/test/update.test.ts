@@ -113,7 +113,9 @@ layer(hostLayer)('akua update --check', (it) => {
 				executable,
 				update_command: 'akua update'
 			});
-			expect(result.requests.map((request) => request.url.href)).toEqual([LATEST_RELEASE]);
+			expect(result.requests.map(({ method, url }) => [method, url.href])).toEqual([
+				['HEAD', LATEST_RELEASE]
+			]);
 			expect(yield* readText(executable)).toContain('installed');
 		})
 	);
@@ -310,13 +312,25 @@ layer(hostLayer)('akua update when GitHub cannot name the latest release', (it) 
 		})
 	);
 
-	it.effect('names the HTTP status of any other GitHub failure', () =>
+	it.effect('reports an exhausted quota on HTTP 403 even without Retry-After', () =>
 		Effect.gen(function* () {
-			const error = yield* failureOf(releasesPage({ status: 503, text: 'unavailable' }));
+			const error = yield* failureOf(
+				releasesPage({ status: 403, text: '', headers: { 'x-ratelimit-remaining': '0' } })
+			);
+
+			expect(error.code).toBe('AKUA_UPDATE_RATE_LIMITED');
+			expect(error.message).toContain('Try again later.');
+		})
+	);
+
+	it.effect.each([403, 503])('names HTTP %i without claiming a rate limit', (status) =>
+		Effect.gen(function* () {
+			const error = yield* failureOf(releasesPage({ status, text: '' }));
 
 			expect(error.code).toBe('AKUA_UPDATE_CHECK_FAILED');
-			expect(error.message).toContain('HTTP 503');
+			expect(error.message).toContain(`HTTP ${status}`);
 			expect(error.message).not.toContain('connection');
+			expect(error.next_steps.map((step) => step.command)).toContain(LATEST_RELEASE);
 		})
 	);
 
