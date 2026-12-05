@@ -30435,6 +30435,217 @@
         ],
         "additionalProperties": false
       },
+      "Admission": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 54,
+            "examples": [
+              "adm_3k9x2mfq8a1b7c4d"
+            ]
+          },
+          "container": {
+            "$ref": "#/components/schemas/QuotaContainerName"
+          },
+          "holder": {
+            "type": "string",
+            "examples": [
+              "service:cluster"
+            ]
+          },
+          "permission": {
+            "type": "string",
+            "examples": [
+              "cluster.clusters.create"
+            ]
+          },
+          "amounts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "metric": {
+                  "type": "string",
+                  "examples": [
+                    "kaas/control_plane_pool"
+                  ]
+                },
+                "amount": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "metric",
+                "amount"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 8
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "HELD",
+              "CONFIRMED",
+              "RELEASED"
+            ]
+          },
+          "reserved_at": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Unix timestamp (seconds)"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Unix timestamp (seconds)"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Unix timestamp (seconds)"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "released_at": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Unix timestamp (seconds)"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "release_outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "USED",
+                  "UNUSED",
+                  "EXPIRED",
+                  "OVERRIDDEN"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "released_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "release_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "container",
+          "holder",
+          "permission",
+          "amounts",
+          "state",
+          "reserved_at",
+          "expires_at",
+          "confirmed_at",
+          "released_at",
+          "release_outcome",
+          "released_by",
+          "release_reason"
+        ],
+        "additionalProperties": false
+      },
+      "QuotaContainerName": {
+        "type": "string",
+        "pattern": "^(users\\/[^\\s/]{1,64}|paymentInstruments\\/[A-Za-z0-9]{1,64}|workspaces\\/ws_[A-Za-z0-9]+|regions\\/reg_[A-Za-z0-9]+)$",
+        "title": "QuotaContainerName",
+        "examples": [
+          "workspaces/ws_j572abc"
+        ]
+      },
+      "ReleaseAdmissionRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "AdmissionList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Admission"
+            },
+            "maxItems": 100
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
       "QuotaAdjustment": {
         "type": "object",
         "properties": {
@@ -30541,14 +30752,6 @@
           "etag"
         ],
         "additionalProperties": false
-      },
-      "QuotaContainerName": {
-        "type": "string",
-        "pattern": "^(users\\/[^\\s/]{1,64}|paymentInstruments\\/[A-Za-z0-9]{1,64}|workspaces\\/ws_[A-Za-z0-9]+|regions\\/reg_[A-Za-z0-9]+)$",
-        "title": "QuotaContainerName",
-        "examples": [
-          "workspaces/ws_j572abc"
-        ]
       },
       "QuotaAdjustmentId": {
         "type": "string",
@@ -34607,6 +34810,9 @@
     },
     {
       "name": "Quota adjustments"
+    },
+    {
+      "name": "Admissions"
     },
     {
       "name": "Workspace services"
