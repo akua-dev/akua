@@ -24936,6 +24936,71 @@
               "managed": {
                 "type": "boolean"
               },
+              "warm_pool": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "outcome": {
+                        "type": "string",
+                        "enum": [
+                          "hit"
+                        ]
+                      },
+                      "claim_latency_ms": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Duration of the pool claim RPC in milliseconds, excluding binding and adoption."
+                      }
+                    },
+                    "required": [
+                      "outcome",
+                      "claim_latency_ms"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "outcome": {
+                        "type": "string",
+                        "enum": [
+                          "miss"
+                        ]
+                      },
+                      "miss_reason": {
+                        "type": "string",
+                        "enum": [
+                          "disabled",
+                          "empty",
+                          "no_match"
+                        ],
+                        "description": "No enabled pool for this placement, no ready server, or an incompatible bootstrap or server."
+                      },
+                      "claim_latency_ms": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Duration of the pool claim RPC in milliseconds, excluding binding and adoption."
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Null if no claim ran."
+                      }
+                    },
+                    "required": [
+                      "outcome",
+                      "miss_reason",
+                      "claim_latency_ms"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "description": "Recorded once the warm pool decision is known. A hit means the Machine adopted the claimed server."
+              },
               "request_fingerprint": {
                 "type": "string",
                 "minLength": 1
