@@ -24973,9 +24973,11 @@
                         "enum": [
                           "disabled",
                           "empty",
-                          "no_match"
+                          "no_match",
+                          "bind_rejected",
+                          "adopt_failed"
                         ],
-                        "description": "No enabled pool for this placement, no ready server, or an incompatible bootstrap or server."
+                        "description": "No enabled pool for this placement, no ready server, a bootstrap a waiting server cannot run, a claimed server that could no longer be bound to the Machine, or a bound server the provider could not hand over."
                       },
                       "claim_latency_ms": {
                         "anyOf": [
