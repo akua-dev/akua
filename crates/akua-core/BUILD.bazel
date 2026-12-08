@@ -3,6 +3,7 @@
 exports_files([
     "BUILD.bazel",
     "Cargo.toml",
+    "tests/fixtures/chart-defaults/values.schema.json",
     "tests/fixtures/minecraft-5.4.1/values.schema.json",
 ])
 
@@ -36,6 +37,7 @@ filegroup(
     name = "rust_compile_data",
     srcs = glob([
         "stdlib/**/*.k",
+        "tests/fixtures/chart-defaults/values.schema.json",
         "tests/fixtures/helm-multidoc.yaml",
         "tests/fixtures/minecraft-5.4.1/values.schema.json",
     ]),

@@ -15,7 +15,8 @@ engine-kcl = ["dep:kcl-lang", "dep:sha2", "dep:tempfile"]
 
 [dependencies]
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"] }
+ryu-js = "1"
 serde_yaml = { workspace = true }
 toml = { workspace = true }
 thiserror = { workspace = true }

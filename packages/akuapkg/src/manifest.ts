@@ -198,6 +198,13 @@ export const kclIdent = (name: string) => {
   return /^[0-9]/.test(ident) ? `_${ident}` : ident
 }
 
+/** Quote a string embedded in a generated KCL module. */
+export const kclStringLiteral = (value: string) =>
+  `"${
+    value.replaceAll("\\", "\\\\").replaceAll("\"", "\\\"").replaceAll("\n", "\\n").replaceAll("\r", "\\r")
+      .replaceAll("\t", "\\t")
+  }"`
+
 /**
  * `akua.toml` as the previous release rewrote it: known fields only, in
  * field order, dependencies alphabetical, comments and unknown keys dropped.

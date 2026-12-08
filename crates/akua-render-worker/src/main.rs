@@ -111,6 +111,8 @@ enum Request {
     },
     /// Format KCL source with KCL's canonical formatter.
     Format { source: String },
+    /// Generate chart Values before the host mounts dependency modules.
+    ValuesSchema { source: String },
     /// The Package's `Input` schema as JSON Schema 2020-12 or OpenAPI 3.1.
     Export {
         #[serde(default = "default_package_filename")]
@@ -168,6 +170,13 @@ enum Response {
     Format {
         status: &'static str,
         formatted: String,
+        #[serde(skip_serializing_if = "String::is_empty")]
+        message: String,
+    },
+    ValuesSchema {
+        status: &'static str,
+        source: String,
+        inferred: bool,
         #[serde(skip_serializing_if = "String::is_empty")]
         message: String,
     },
@@ -277,6 +286,18 @@ fn run() -> Result<(), WorkerError> {
             Response::Format {
                 status,
                 formatted,
+                message,
+            }
+        }
+        Request::ValuesSchema { source } => {
+            let (status, values, message) = outcome(
+                akua_core::values_schema::generate_from_bytes(source.as_bytes()),
+                Default::default(),
+            );
+            Response::ValuesSchema {
+                status,
+                source: values.source,
+                inferred: values.inferred,
                 message,
             }
         }

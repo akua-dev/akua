@@ -84,6 +84,20 @@ export const FormatResponse = Schema.Struct({
   message: Schema.optionalKey(Schema.String)
 })
 
+export const ValuesSchemaResponse = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("values_schema"),
+    status: Schema.Literal("ok"),
+    source: Schema.String,
+    inferred: Schema.Boolean
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("values_schema"),
+    status: Schema.Literal("fail"),
+    message: Schema.String
+  })
+])
+
 export const ExportResponse = Schema.Struct({
   kind: Schema.Literal("export"),
   status: Schema.Literals(["ok", "fail"]),

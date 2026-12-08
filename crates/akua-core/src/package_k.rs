@@ -958,15 +958,18 @@ input: Input = option("input") or Input {}
         use crate::chart_resolver::{ResolvedChart, ResolvedCharts};
         use std::collections::BTreeMap;
 
-        // Simulate a resolved `nginx` dep. Its `path` + `sha256`
-        // should flow into the generated `charts/nginx.k` and be
-        // reachable from the Package as `nginx.path` / `nginx.sha256`.
+        let chart_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            chart_dir.path().join("values.schema.json"),
+            include_bytes!("../tests/fixtures/chart-defaults/values.schema.json"),
+        )
+        .unwrap();
         let mut entries = BTreeMap::new();
         entries.insert(
             "nginx".to_string(),
             ResolvedChart {
                 name: "nginx".to_string(),
-                abs_path: PathBuf::from("/opt/charts/nginx"),
+                abs_path: chart_dir.path().to_owned(),
                 sha256: "sha256:deadbeef".to_string(),
                 kind: crate::chart_resolver::PackageKind::HelmChart,
                 source: crate::chart_resolver::ResolvedSource::Path {
@@ -979,12 +982,17 @@ input: Input = option("input") or Input {}
         let fixture = r#"
 import charts.nginx as nginx
 
+_values = nginx.Values {}
 resources = [{
     apiVersion: "v1"
     kind: "ConfigMap"
     metadata.name: "chart-demo"
     data.chartPath:   nginx.path
     data.chartDigest: nginx.sha256
+    data.account: str(_values.account)
+    data.decimal: str(_values.decimal)
+    data.exponent: str(_values.exponent)
+    data.port: str(_values.port)
 }]
 "#;
         let (_tmp, path) = write_fixture(fixture);
@@ -997,12 +1005,16 @@ resources = [{
         let cm = &rendered.resources[0];
         assert_eq!(
             cm["data"]["chartPath"],
-            Value::String("/opt/charts/nginx".into())
+            Value::String(chart_dir.path().display().to_string())
         );
         assert_eq!(
             cm["data"]["chartDigest"],
             Value::String("sha256:deadbeef".into())
         );
+        assert_eq!(cm["data"]["account"], "9007199254740993");
+        assert_eq!(cm["data"]["decimal"], "9007199254740993");
+        assert_eq!(cm["data"]["exponent"], "9007199254740993");
+        assert_eq!(cm["data"]["port"], "7");
     }
 
     #[test]

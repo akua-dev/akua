@@ -1,8 +1,7 @@
 import { Effect, Predicate, Schema } from "effect"
 import YAML from "yaml"
-import { kclIdent } from "./manifest"
+import { kclIdent, kclStringLiteral } from "./manifest"
 import { resolveInSnapshot, type Snapshot } from "./snapshot"
-import { kclStringLiteral } from "./values-schema"
 
 /**
  * Typed KCL schemas from the CustomResourceDefinitions in a dependency

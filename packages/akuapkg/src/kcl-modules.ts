@@ -1,12 +1,11 @@
-import { Console, Effect, Option } from "effect"
+import { Effect, Option } from "effect"
 import { crdSchemaTree } from "./crd-schemas"
 import { CRDS_KCL_MOD } from "./crds"
 import type { ResolvedDependency } from "./dependencies"
-import { DependencyUnresolved, RenderError } from "./errors"
-import { kclIdent } from "./manifest"
+import { DependencyUnresolved, type GuestFailure, RenderError } from "./errors"
+import { kclIdent, kclStringLiteral } from "./manifest"
 import { stubModule } from "./package-stubs"
 import type { Snapshot } from "./snapshot"
-import { kclStringLiteral, valuesSchemaKcl } from "./values-schema"
 
 /**
  * The KCL packages a render generates from its dependencies: `charts` (one
@@ -20,6 +19,8 @@ import { kclStringLiteral, valuesSchemaKcl } from "./values-schema"
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
+// The core generator handles the BOM for native and worker callers alike.
+const schemaDecoder = new TextDecoder("utf-8", { ignoreBOM: true })
 
 /**
  * The `path` a generated chart module hands `helm.template`. A stable name,
@@ -49,17 +50,23 @@ const identifiers = Effect.fnUntraced(function*(names: ReadonlyArray<string>, wh
   }
 })
 
+type ChartValues = { readonly source: string; readonly inferred: boolean }
+
 /**
  * `charts/<ident>.k` for every Helm dependency: `path`, `sha256`, a
  * `TemplateOpts` schema and a `template` lambda with `chart = path` filled in.
  */
-export const chartsPackage = Effect.fn("chartsPackage")(function*(dependencies: ReadonlyArray<ResolvedDependency>) {
+export const chartsPackage = Effect.fn("chartsPackage")(function*(
+  dependencies: ReadonlyArray<ResolvedDependency>,
+  generate: (source: string, root: string) => Effect.Effect<ChartValues | undefined, RenderError | GuestFailure>
+) {
   const charts = dependencies.filter((dependency) => dependency.kind === "helm")
   if (charts.length === 0) return undefined
   yield* identifiers(charts.map((chart) => chart.name), "charts pkg")
   const files = new Map<string, Uint8Array>([["kcl.mod", encoder.encode(kclMod("charts"))]])
   for (const chart of charts) {
-    const values = yield* typedValues(chart)
+    const schema = chart.files.get("values.schema.json")
+    const values = schema === undefined ? undefined : yield* generate(schemaDecoder.decode(schema), chart.root)
     files.set(`${kclIdent(chart.name)}.k`, encoder.encode(chartModule(chart.name, chart.digest, values)))
   }
   return files satisfies Snapshot
@@ -123,22 +130,8 @@ export const kclModules = Effect.fn("kclModules")(function*(dependencies: Readon
   return modules.map((dependency) => ({ ident: kclIdent(dependency.name), files: dependency.files }))
 })
 
-/**
- * The chart's `values.schema.json` as KCL, if it has a usable one. A
- * malformed schema is reported and skipped: the render proceeds untyped.
- */
-const typedValues = Effect.fnUntraced(function*(chart: ResolvedDependency) {
-  const schema = chart.files.get("values.schema.json")
-  if (schema === undefined) return undefined
-  return yield* valuesSchemaKcl(decoder.decode(schema)).pipe(
-    Effect.catchTag("ValuesSchemaInvalid", (error) =>
-      Console.error(`akua: skipping malformed values.schema.json at ${chart.root}/values.schema.json: ${error.message}`)
-        .pipe(Effect.as(undefined)))
-  )
-})
-
 /** The previous release's generated chart module, byte for byte except `path`. */
-const chartModule = (name: string, digest: string, values: { source: string; inferred: boolean } | undefined) => {
+const chartModule = (name: string, digest: string, values: ChartValues | undefined) => {
   // Existing typed charts retain their contract. For newly inferred schemas,
   // authors opt into field checking by constructing Values at the call site.
   const typed = values !== undefined && !values.inferred

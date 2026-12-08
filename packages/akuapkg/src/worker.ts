@@ -1,4 +1,4 @@
-import { Cause, Context, Effect, FileSystem, Layer, Path, Predicate, Schema, type Scope } from "effect"
+import { Cause, Console, Context, Effect, FileSystem, Layer, Path, Predicate, Schema, type Scope } from "effect"
 import { Digest } from "effect/crypto"
 import YAML from "yaml"
 import { type ResolvedDependency, type ResolveOptions, resolvePackage } from "./dependencies"
@@ -24,6 +24,7 @@ import {
   LintResponse,
   type OptionInfo,
   OptionsResponse,
+  ValuesSchemaResponse,
   WorkerRequest,
   WorkerResponse
 } from "./schemas"
@@ -132,7 +133,7 @@ export class RenderWorker extends Context.Service<RenderWorker, {
     readonly filename: string
     readonly files: Snapshot
     readonly options: ResolveOptions
-  }): Effect.Effect<PackageTree, ManifestInvalid | DependencyUnresolved | RenderError, Scope.Scope>
+  }): Effect.Effect<PackageTree, ManifestInvalid | DependencyUnresolved | RenderError | GuestFailure, Scope.Scope>
   render(request: {
     readonly tree: PackageTree
     readonly inputs: unknown
@@ -195,13 +196,13 @@ export class RenderWorker extends Context.Service<RenderWorker, {
         ancestors: ReadonlyArray<string>
       ): Effect.Effect<
         PackageTree,
-        ManifestInvalid | DependencyUnresolved | RenderError,
+        ManifestInvalid | DependencyUnresolved | RenderError | GuestFailure,
         Scope.Scope | Digest.Digest | FileSystem.FileSystem | Path.Path | OciRegistry | HelmRepository | GitRemote | UrlSource
       > =>
         Effect.gen(function*() {
           const stack = [...ancestors, yield* fs.realPath(pkg.workspace)]
           const resolved = yield* resolvePackage(pkg.workspace, pkg.options)
-          const charts = yield* chartsPackage(resolved.dependencies)
+          const charts = yield* chartsPackage(resolved.dependencies, generateChartValues)
           const stubs = yield* packageStubs(resolved.dependencies)
           const modules = yield* kclModules(resolved.dependencies)
           const crds = yield* crdsPackage(resolved.dependencies)
@@ -289,30 +290,44 @@ export class RenderWorker extends Context.Service<RenderWorker, {
 
       /**
        * One worker request that runs no Package program, so no plugin call
-       * can happen: the decoded response, or its `message` as a RenderError.
+       * can happen. Transport failures are distinct from a guest diagnostic.
        */
-      const exchange = <A extends { readonly status: "ok" | "fail"; readonly message?: string }>(
+      const readResponse = Effect.fnUntraced(function*<A>(
         request: object,
         response: Schema.Codec<A, string>,
         tree?: PackageTree
-      ) =>
-        Effect.gen(function*() {
-          const result = yield* worker.run({
-            stdin: encoder.encode(JSON.stringify(request)),
-            preopens: preopens(tree),
-            kclPlugin: () => panicEnvelope("plugins are only available while rendering")
-          })
-          if (result.exitCode !== 0) {
-            return yield* new RenderError({
-              message: `worker exited ${result.exitCode}: ${decoder.decode(result.stderr)}`
-            })
-          }
-          const decoded = yield* Schema.decodeUnknownEffect(response)(decoder.decode(result.stdout)).pipe(
-            Effect.mapError((error) => new RenderError({ message: error.message }))
-          )
-          if (decoded.status === "fail") return yield* new RenderError({ message: decoded.message ?? "failed" })
-          return decoded
+      ): Effect.fn.Return<A, RenderError | GuestFailure> {
+        const result = yield* worker.run({
+          stdin: encoder.encode(JSON.stringify(request)),
+          preopens: preopens(tree),
+          kclPlugin: () => panicEnvelope("plugins are only available while rendering")
         })
+        if (result.exitCode !== 0) {
+          return yield* new RenderError({
+            message: `worker exited ${result.exitCode}: ${decoder.decode(result.stderr)}`
+          })
+        }
+        return yield* Schema.decodeUnknownEffect(response)(decoder.decode(result.stdout)).pipe(
+          Effect.mapError((error) => new RenderError({ message: error.message }))
+        )
+      })
+
+      const exchange = Effect.fnUntraced(function*<A extends { readonly status: "ok" | "fail"; readonly message?: string }>(
+        request: object, response: Schema.Codec<A, string>, tree?: PackageTree
+      ): Effect.fn.Return<A, RenderError | GuestFailure> {
+        const decoded = yield* readResponse(request, response, tree)
+        if (decoded.status === "fail") return yield* new RenderError({ message: decoded.message ?? "failed" })
+        return decoded
+      })
+
+      const generateChartValues = Effect.fnUntraced(function*(source: string, root: string) {
+        const values = yield* readResponse({ kind: "values_schema", source }, Schema.fromJsonString(ValuesSchemaResponse))
+        if (values.status === "fail") {
+          yield* Console.error(`akua: skipping malformed values.schema.json at ${root}/values.schema.json: ${values.message}`)
+          return undefined
+        }
+        return values.source === "" ? undefined : values
+      })
 
       const lint = Effect.fn("RenderWorker.lint")(function*(
         { filename, tree }: Parameters<RenderWorker["Service"]["lint"]>[0]

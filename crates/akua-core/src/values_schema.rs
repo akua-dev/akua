@@ -25,46 +25,118 @@
 //! - `allOf` / `oneOf` / `anyOf` (no clean KCL mapping short of
 //!   generated union types)
 //! - `pattern` / `format` validation (would need KCL `check:` blocks)
-//! - `additionalProperties: false` (KCL is strict-by-default anyway)
 //!
 //! Unknown shapes collapse to `any` — the author can override field
 //! by field if the generated schema isn't tight enough.
 
-use serde::Deserialize;
+use serde::{de::Error as _, Deserialize};
+use serde_json::value::RawValue;
+use std::collections::{BTreeMap, HashSet};
 
 /// Input JSON Schema — we model only the subset we handle. Other
 /// keywords (`pattern`, `format`, `allOf`, …) are silently ignored
 /// on a best-effort basis; stricter validation lives upstream in
 /// helm's own `--validate`.
-#[derive(Debug, Deserialize)]
-struct JsonSchema {
-    #[serde(default, rename = "type")]
+#[derive(Debug)]
+struct JsonSchema<'a> {
     ty: Option<TypeSpec>,
-
-    #[serde(default)]
-    properties: Option<std::collections::BTreeMap<String, JsonSchema>>,
-
-    // Their presence identifies an object root; we do not translate these constraints.
-    #[serde(rename = "additionalProperties")]
-    additional_properties: Option<serde::de::IgnoredAny>,
-    #[serde(rename = "patternProperties")]
-    pattern_properties: Option<serde::de::IgnoredAny>,
-
-    #[serde(default)]
-    required: Vec<String>,
-
-    #[serde(default)]
-    items: Option<Box<JsonSchema>>,
-
-    #[serde(default)]
-    default: Option<serde_json::Value>,
-
-    #[serde(default, rename = "enum")]
-    enum_values: Option<Vec<serde_json::Value>>,
-
+    properties: Option<Vec<(String, usize)>>,
+    additional_properties: Option<bool>,
+    pattern_properties: bool,
+    required: HashSet<String>,
+    items: Option<usize>,
+    default: Option<&'a RawValue>,
     /// Trailing docstring; surfaced as KCL field doc.
-    #[serde(default)]
     description: Option<String>,
+}
+
+// A raw object retains the last occurrence of each keyword (like JSON.parse).
+// Only decode values the generator consumes: even a valid JSON number may be
+// outside the range of serde_json::Value in an ignored constraint.
+type RawObject<'a> = BTreeMap<String, &'a RawValue>;
+
+fn keyword<'a, T: Deserialize<'a>>(
+    object: &RawObject<'a>,
+    key: &str,
+) -> serde_json::Result<Option<T>> {
+    object
+        .get(key)
+        .map(|raw| serde_json::from_str(raw.get()))
+        .transpose()
+}
+
+impl<'a> JsonSchema<'a> {
+    // Children refer to slots rather than owning subtrees, so neither parsing
+    // nor dropping a deep schema needs a Rust stack frame per node.
+    fn parse(root: &'a RawValue) -> serde_json::Result<Vec<Self>> {
+        let mut raw_nodes = vec![root];
+        let mut nodes = Vec::new();
+        while let Some(&raw) = raw_nodes.get(nodes.len()) {
+            let object = serde_json::from_str(raw.get())?;
+            nodes.push(Self::parse_node(object, &mut raw_nodes)?);
+        }
+        Ok(nodes)
+    }
+
+    fn parse_node(
+        object: RawObject<'a>,
+        raw_nodes: &mut Vec<&'a RawValue>,
+    ) -> serde_json::Result<Self> {
+        let mut child_slot = |raw| {
+            let slot = raw_nodes.len();
+            raw_nodes.push(raw);
+            slot
+        };
+        let properties = keyword::<RawObject>(&object, "properties")?.map(|fields| {
+            fields
+                .into_iter()
+                .map(|(name, raw)| (name, child_slot(raw)))
+                .collect()
+        });
+        let additional_properties = object
+            .get("additionalProperties")
+            .copied()
+            .map(parse_additional_properties)
+            .transpose()?;
+        Ok(Self {
+            ty: keyword(&object, "type")?,
+            properties,
+            additional_properties,
+            pattern_properties: object.contains_key("patternProperties"),
+            required: keyword(&object, "required")?.unwrap_or_default(),
+            items: object.get("items").copied().map(child_slot),
+            default: object.get("default").copied(),
+            description: keyword(&object, "description")?,
+        })
+    }
+}
+
+fn parse_additional_properties(raw: &RawValue) -> serde_json::Result<bool> {
+    if !raw.get().starts_with('{') {
+        return serde_json::from_str(raw.get());
+    }
+
+    // These nodes never produce KCL fields. Validate their shape without
+    // storing them alongside the emitted fields.
+    let mut pending = vec![raw];
+    while let Some(raw) = pending.pop() {
+        let node: RawObject = serde_json::from_str(raw.get())?;
+        keyword::<TypeSpec>(&node, "type")?;
+        keyword::<Vec<String>>(&node, "required")?;
+        keyword::<String>(&node, "description")?;
+        if let Some(fields) = keyword::<RawObject>(&node, "properties")? {
+            pending.extend(fields.into_values());
+        }
+        pending.extend(node.get("items").copied());
+        if let Some(&additional) = node.get("additionalProperties") {
+            if additional.get().starts_with('{') {
+                pending.push(additional);
+            } else {
+                serde_json::from_str::<bool>(additional.get())?;
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// `type:` in JSON Schema can be a string or an array (union).
@@ -88,11 +160,10 @@ impl TypeSpec {
         }
     }
 
-    /// Maps declared type members in source order (including `"null"`).
-    fn find_map_member<T>(&self, mut f: impl FnMut(&str) -> Option<T>) -> Option<T> {
+    fn members(&self) -> &[String] {
         match self {
-            TypeSpec::Single(s) => f(s),
-            TypeSpec::Union(v) => v.iter().find_map(|member| f(member)),
+            TypeSpec::Single(s) => std::slice::from_ref(s),
+            TypeSpec::Union(v) => v,
         }
     }
 
@@ -139,75 +210,86 @@ pub enum ValuesSchemaError {
 /// object root schema is a defect in the chart; we surface it as
 /// "no typed schema generated" rather than erroring.
 pub fn generate_from_bytes(bytes: &[u8]) -> Result<GeneratedKcl, ValuesSchemaError> {
-    let schema: JsonSchema = serde_json::from_slice(bytes)?;
-    generate(&schema)
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let nodes = JsonSchema::parse(serde_json::from_slice(bytes)?)?;
+    generate(&nodes)
 }
 
-fn generate(root: &JsonSchema) -> Result<GeneratedKcl, ValuesSchemaError> {
+fn generate(nodes: &[JsonSchema]) -> Result<GeneratedKcl, ValuesSchemaError> {
+    let root = &nodes[0];
     let is_object = match &root.ty {
         Some(ty) => ty.primary() == Some("object"),
         None => {
             root.properties.is_some()
                 || root.additional_properties.is_some()
-                || root.pattern_properties.is_some()
+                || root.pattern_properties
         }
     };
     if !is_object {
         return Ok(GeneratedKcl::default());
     }
-    let mut gen = SchemaGen::default();
-    gen.emit_object(root, "Values")?;
+    let inferred = root.ty.is_none();
+    let mut declarations = Vec::new();
+    let mut pending = vec![ObjectDeclaration::new(root, "Values".to_owned(), inferred)];
+    while let Some(parent) = pending.last_mut() {
+        if let Some((name, slot)) = parent.fields.next() {
+            if let Some((child, name)) = parent.emit_field(nodes, name, *slot)? {
+                pending.push(ObjectDeclaration::new(&nodes[child], name, inferred));
+            }
+        } else {
+            parent.body.push('\n');
+            declarations.push(std::mem::take(&mut parent.body));
+            pending.pop();
+        }
+    }
     Ok(GeneratedKcl {
-        source: gen.finish(),
-        inferred: root.ty.is_none(),
+        source: declarations.join("\n"),
+        inferred,
     })
 }
 
-#[derive(Default)]
-struct SchemaGen {
-    /// Schemas produced so far, in emit order. Nested objects append
-    /// after the parent so a forward-referencing root schema is OK
-    /// as long as KCL's parser does full-module resolution (it does).
-    out: Vec<String>,
+// Suspend a parent at its next field while emitting the child's declaration.
+struct ObjectDeclaration<'a> {
+    name: String,
+    body: String,
+    fields: std::slice::Iter<'a, (String, usize)>,
+    required: &'a HashSet<String>,
 }
 
-impl SchemaGen {
-    fn emit_object(&mut self, schema: &JsonSchema, name: &str) -> Result<(), ValuesSchemaError> {
-        let required: std::collections::HashSet<&str> =
-            schema.required.iter().map(String::as_str).collect();
-
-        let mut body = String::new();
-        body.push_str(&format!("schema {name}:\n"));
+impl<'a> ObjectDeclaration<'a> {
+    fn new(schema: &'a JsonSchema, name: String, inferred: bool) -> Self {
+        let mut body = format!("schema {name}:\n");
         if let Some(doc) = schema.description.as_deref() {
             body.push_str(&format_docstring(doc, 4));
             body.push('\n');
         }
 
-        let Some(properties) = schema.properties.as_ref().filter(|p| !p.is_empty()) else {
-            // No declared fields — KCL requires at least one statement
-            // in a schema body. Emit a passthrough wildcard dict
-            // field; callers can still construct an empty `{}`.
-            body.push_str("    _: any = None\n\n");
-            self.out.push(body);
-            return Ok(());
-        };
-
-        for (prop_name, prop_schema) in properties {
-            self.emit_field(&mut body, name, prop_name, prop_schema, &required)?;
+        let fields = schema.properties.as_deref().unwrap_or_default();
+        let empty = fields.is_empty();
+        // Explicitly typed charts are default-open. In an inferred Values
+        // tree, named fields catch typos unless the chart opts into a map.
+        let open = schema
+            .additional_properties
+            .unwrap_or(!inferred || empty || schema.pattern_properties);
+        if open {
+            body.push_str("    [str]: any\n");
+        } else if empty {
+            body.push_str("    check:\n        True\n");
         }
-        body.push('\n');
-        self.out.push(body);
-        Ok(())
+        Self {
+            name,
+            body,
+            fields: fields.iter(),
+            required: &schema.required,
+        }
     }
 
     fn emit_field(
         &mut self,
-        out: &mut String,
-        parent_name: &str,
+        nodes: &[JsonSchema],
         prop_name: &str,
-        prop_schema: &JsonSchema,
-        required: &std::collections::HashSet<&str>,
-    ) -> Result<(), ValuesSchemaError> {
+        slot: usize,
+    ) -> Result<Option<(usize, String)>, ValuesSchemaError> {
         // Property names are emitted verbatim into the schema body. A
         // key that isn't a legal KCL identifier (one with a newline,
         // `:`, etc.) could inject statements into the consumer's signed
@@ -220,9 +302,10 @@ impl SchemaGen {
             });
         }
 
-        let is_required = required.contains(prop_name);
-        let nested_name = format!("{parent_name}{}", pascal_case(prop_name));
-        let ty = self.render_type(&nested_name, prop_schema)?;
+        let prop_schema = &nodes[slot];
+        let is_required = self.required.contains(prop_name);
+        let nested_name = format!("{}{}", self.name, pascal_case(prop_name));
+        let (ty, child) = render_type(nodes, slot, nested_name);
 
         // A nullable type (`["...","null"]`) means the field may be
         // absent; KCL models that as an optional field regardless of
@@ -233,7 +316,7 @@ impl SchemaGen {
             .map(TypeSpec::is_nullable)
             .unwrap_or(false);
 
-        let default = default_literal(prop_schema);
+        let default = default_literal(prop_schema)?;
         let opt_marker = if nullable || !(is_required || default.is_some()) {
             "?"
         } else {
@@ -241,23 +324,26 @@ impl SchemaGen {
         };
         let assignment = default.map(|d| format!(" = {d}")).unwrap_or_default();
 
-        out.push_str(&format!("    {prop_name}{opt_marker}: {ty}{assignment}\n"));
+        self.body
+            .push_str(&format!("    {prop_name}{opt_marker}: {ty}{assignment}\n"));
 
         if let Some(desc) = prop_schema.description.as_deref() {
-            out.push_str(&format_docstring(desc, 4));
-            out.push('\n');
+            self.body.push_str(&format_docstring(desc, 4));
+            self.body.push('\n');
         }
-        Ok(())
+        Ok(child)
     }
+}
 
-    /// Decide the KCL type for a field. Nested objects emit a new
-    /// schema and return its name; primitives return the built-in
-    /// type; arrays recurse on the element type.
-    fn render_type(
-        &mut self,
-        nested_name: &str,
-        schema: &JsonSchema,
-    ) -> Result<String, ValuesSchemaError> {
+/// Peel array layers and return the supporting object declaration, if any.
+fn render_type(
+    nodes: &[JsonSchema],
+    mut slot: usize,
+    mut name: String,
+) -> (String, Option<(usize, String)>) {
+    let mut arrays = 0;
+    let (inner, child) = loop {
+        let schema = &nodes[slot];
         // Multi-member unions (more than one non-null type) map to a
         // KCL union annotation `T1 | T2`. A single-member union (the
         // common `["string","null"]` optionality idiom) drops through
@@ -274,36 +360,30 @@ impl SchemaGen {
                 // (we'd need a synthesized schema per branch); fall back
                 // to `any` for the whole field rather than guess.
                 if non_null.iter().any(|t| *t == "object" || *t == "array") {
-                    return Ok("any".to_string());
+                    break ("any".to_string(), None);
                 }
                 let parts: Vec<&str> = non_null.into_iter().map(primitive_kcl_type).collect();
-                return Ok(parts.join(" | "));
+                break (parts.join(" | "), None);
             }
         }
         let primary = schema.ty.as_ref().and_then(TypeSpec::primary).unwrap_or("");
-        Ok(match primary {
-            "object" => {
-                // Nested object — emit a support schema.
-                self.emit_object(schema, nested_name)?;
-                nested_name.to_string()
-            }
+        match primary {
+            "object" => break (name.clone(), Some((slot, name))),
             "array" => {
-                let item_ty = match schema.items.as_deref() {
-                    Some(inner) => {
-                        let inner_name = format!("{nested_name}Item");
-                        self.render_type(&inner_name, inner)?
-                    }
-                    None => "any".to_string(),
+                arrays += 1;
+                let Some(item) = schema.items else {
+                    break ("any".to_string(), None);
                 };
-                format!("[{item_ty}]")
+                name.push_str("Item");
+                slot = item;
             }
-            other => primitive_kcl_type(other).to_string(),
-        })
-    }
-
-    fn finish(self) -> String {
-        self.out.join("\n")
-    }
+            other => break (primitive_kcl_type(other).to_string(), None),
+        }
+    };
+    (
+        format!("{}{inner}{}", "[".repeat(arrays), "]".repeat(arrays)),
+        child,
+    )
 }
 
 /// Map a JSON Schema primitive name to its KCL built-in. Unknown or
@@ -321,69 +401,139 @@ fn primitive_kcl_type(json_type: &str) -> &'static str {
 /// Render a JSON default value as a KCL literal. Returns `None`
 /// for shapes we can't render (arbitrary nested dicts, etc.) —
 /// the caller falls back to an unpopulated optional field.
-fn default_literal(schema: &JsonSchema) -> Option<String> {
-    let v = schema.default.as_ref()?;
-    match schema.ty.as_ref() {
-        Some(ty) => ty.find_map_member(|member| json_value_to_kcl_for_type(v, member)),
-        None => json_value_to_kcl(v),
+fn default_literal(schema: &JsonSchema) -> serde_json::Result<Option<String>> {
+    let Some(raw) = schema.default else {
+        return Ok(None);
+    };
+    let Some(ty) = &schema.ty else {
+        return default_for_type(raw.get(), "any");
+    };
+    for member in ty.members() {
+        if let Some(literal) = default_for_type(raw.get(), member)? {
+            return Ok(Some(literal));
+        }
     }
+    Ok(None)
 }
 
-fn json_value_to_kcl_for_type(v: &serde_json::Value, json_type: &str) -> Option<String> {
+fn default_for_type(raw: &str, json_type: &str) -> serde_json::Result<Option<String>> {
+    // RawValue has already validated the JSON syntax. Check the token kind
+    // before decoding: defaults ignored for this type can contain huge numbers.
+    let first = raw.as_bytes()[0];
     match json_type {
-        "null" => None,
-        "boolean" if v.is_boolean() => json_value_to_kcl(v),
-        "string" if v.is_string() => json_value_to_kcl(v),
-        "integer" => integer_value_to_kcl(v),
-        "number" if v.is_number() => json_value_to_kcl(v),
-        // Nested defaults require recursive validation against
-        // `items` / `properties`; omit them until we model that.
-        "array" | "object" => None,
-        // Unknown JSON Schema types collapse to KCL `any`.
-        _ if !matches!(
-            json_type,
-            "null" | "boolean" | "string" | "integer" | "number" | "array" | "object"
-        ) =>
-        {
-            json_value_to_kcl(v)
-        }
-        _ => None,
-    }
-}
-
-fn integer_value_to_kcl(v: &serde_json::Value) -> Option<String> {
-    if let Some(i) = v.as_i64() {
-        return Some(i.to_string());
-    }
-    if let Some(u) = v.as_u64() {
-        return Some(u.to_string());
-    }
-    let f = v.as_f64()?;
-    if f.is_finite() && f.fract() == 0.0 {
-        return Some(format!("{f:.0}"));
-    }
-    None
-}
-
-fn json_value_to_kcl(v: &serde_json::Value) -> Option<String> {
-    Some(match v {
-        serde_json::Value::Null => "None".to_string(),
-        serde_json::Value::Bool(b) => if *b { "True" } else { "False" }.to_string(),
-        serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::String(s) => kcl_string_literal(s),
-        serde_json::Value::Array(items) => {
-            let parts: Option<Vec<String>> = items.iter().map(json_value_to_kcl).collect();
-            format!("[{}]", parts?.join(", "))
-        }
-        serde_json::Value::Object(map) => {
-            let mut entries = Vec::with_capacity(map.len());
-            for (k, val) in map {
-                let rendered = json_value_to_kcl(val)?;
-                entries.push(format!("{}: {rendered}", kcl_string_literal(k)));
+        "null" | "array" | "object" => return Ok(None),
+        "boolean" if !matches!(first, b't' | b'f') => return Ok(None),
+        "string" if first != b'"' => return Ok(None),
+        "integer" | "number" if !matches!(first, b'-' | b'0'..=b'9') => return Ok(None),
+        "integer" => {
+            if let Some(value) = exact_integer(raw) {
+                return Ok(Some(value.to_string()));
             }
-            format!("{{{}}}", entries.join(", "))
+            // Outside the native integer range retain the host's toFixed policy.
+            let Ok(f) = serde_json::from_str::<f64>(raw) else {
+                return Ok(None); // A valid number outside the finite f64 range.
+            };
+            return Ok(
+                (f.fract() == 0.0).then(|| ryu_js::Buffer::new().format_to_fixed(f, 0).to_owned())
+            );
         }
+        "number" => return number_literal(raw, false).map(Some),
+        _ => {}
+    }
+    json_value_to_kcl(raw).map(Some)
+}
+
+/// Normalize a JSON decimal as coefficient * 10^scale. Removing trailing
+/// zeroes first also handles coefficients too long to parse before scaling.
+fn exact_integer(raw: &str) -> Option<i128> {
+    let (mantissa, exponent) = raw.split_once(['e', 'E']).unwrap_or((raw, "0"));
+    let unsigned = mantissa.trim_start_matches('-');
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let digits = format!("{whole}{fraction}");
+    let coefficient = digits.trim_end_matches('0');
+    if coefficient.is_empty() {
+        return Some(0);
+    }
+    let scale = exponent
+        .parse::<i64>()
+        .ok()?
+        .checked_sub(fraction.len() as i64)?
+        .checked_add((digits.len() - coefficient.len()) as i64)?;
+    let magnitude = coefficient
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(10u64.checked_pow(scale.try_into().ok()?)?)?;
+    let value = i128::from(magnitude);
+    Some(if mantissa.starts_with('-') {
+        -value
+    } else {
+        value
     })
+}
+
+fn number_literal(raw: &str, preserve_rounded_integer: bool) -> serde_json::Result<String> {
+    // Rust and JS both parse a valid decimal outside the f64 range as signed infinity.
+    let value = raw.parse::<f64>().map_err(serde_json::Error::custom)?;
+    if preserve_rounded_integer {
+        if let Some(integer) = exact_integer(raw).filter(|&integer| integer != value as i128) {
+            return Ok(integer.to_string());
+        }
+    }
+    Ok(ryu_js::Buffer::new().format(value).to_owned())
+}
+
+fn json_value_to_kcl(raw: &str) -> serde_json::Result<String> {
+    enum Part<'a> {
+        Value(&'a str),
+        Key(String),
+        Punctuation(&'static str),
+    }
+
+    let mut out = String::new();
+    let mut pending = vec![Part::Value(raw)];
+    while let Some(part) = pending.pop() {
+        match part {
+            Part::Punctuation(text) => out.push_str(text),
+            Part::Key(key) => {
+                out.push_str(&kcl_string_literal(&key));
+                out.push_str(": ");
+            }
+            Part::Value(raw) => match raw.as_bytes()[0] {
+                b'n' => out.push_str("None"),
+                b't' => out.push_str("True"),
+                b'f' => out.push_str("False"),
+                b'"' => out.push_str(&kcl_string_literal(&serde_json::from_str::<String>(raw)?)),
+                b'[' => {
+                    out.push('[');
+                    pending.push(Part::Punctuation("]"));
+                    let items: Vec<&RawValue> = serde_json::from_str(raw)?;
+                    for (i, item) in items.into_iter().enumerate().rev() {
+                        pending.push(Part::Value(item.get()));
+                        if i != 0 {
+                            pending.push(Part::Punctuation(", "));
+                        }
+                    }
+                }
+                b'{' => {
+                    out.push('{');
+                    pending.push(Part::Punctuation("}"));
+                    let fields: RawObject = serde_json::from_str(raw)?;
+                    // Object.entries in the CLI sorted keys by UTF-16 code units.
+                    let mut fields: Vec<_> = fields.into_iter().collect();
+                    fields.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+                    for (i, (key, value)) in fields.into_iter().enumerate().rev() {
+                        pending.push(Part::Value(value.get()));
+                        pending.push(Part::Key(key));
+                        if i != 0 {
+                            pending.push(Part::Punctuation(", "));
+                        }
+                    }
+                }
+                _ => out.push_str(&number_literal(raw, true)?),
+            },
+        }
+    }
+    Ok(out)
 }
 
 /// Format as a KCL string literal — quote + escape `\` and `"`.
@@ -432,13 +582,16 @@ fn is_kcl_identifier(s: &str) -> bool {
 /// while making breakout impossible.
 fn format_docstring(text: &str, indent: usize) -> String {
     let pad = " ".repeat(indent);
-    let trimmed = neutralize_triple_quotes(text.trim());
+    // ECMAScript trim includes the BOM and excludes NEXT LINE.
+    let trimmed = neutralize_triple_quotes(
+        text.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{0085}')),
+    );
     // Single-line doc → single-line docstring, multi-line → block.
     if !trimmed.contains('\n') {
         format!("{pad}\"\"\"{trimmed}\"\"\"")
     } else {
         let body = trimmed
-            .lines()
+            .split('\n')
             .map(|l| format!("{pad}{l}"))
             .collect::<Vec<_>>()
             .join("\n");
@@ -509,6 +662,177 @@ mod tests {
     use super::*;
 
     #[test]
+    fn deep_named_fields_emit_children_before_parents_and_preserve_port() {
+        let depth = 64;
+        let schema = format!(
+            r#"{{"type":"object","properties":{{"port":{{"type":"integer","default":7}},"x":{}{{"type":"string"}}{}}}}}"#,
+            r#"{"type":"object","properties":{"x":"#.repeat(depth - 1),
+            "}}".repeat(depth - 1),
+        );
+        let mut expected = String::new();
+        for level in (1..depth).rev() {
+            let name = format!("Values{}", "X".repeat(level));
+            let ty = if level == depth - 1 {
+                "str".to_owned()
+            } else {
+                format!("{name}X")
+            };
+            expected.push_str(&format!(
+                "schema {name}:\n    [str]: any\n    x?: {ty}\n\n\n"
+            ));
+        }
+        expected.push_str("schema Values:\n    [str]: any\n    port: int = 7\n    x?: ValuesX\n\n");
+        assert_eq!(
+            generate_from_bytes(schema.as_bytes()).unwrap().source,
+            expected
+        );
+    }
+
+    #[test]
+    fn deep_untyped_array_default_preserves_literal_and_port() {
+        let literal = format!("{}7{}", "[".repeat(128), "]".repeat(128));
+        let schema = format!(
+            r#"{{"type":"object","properties":{{"options":{{"default":{literal}}},"port":{{"type":"integer","default":7}}}}}}"#
+        );
+        assert_eq!(
+            generate_from_bytes(schema.as_bytes()).unwrap().source,
+            format!("schema Values:\n    [str]: any\n    options: any = {literal}\n    port: int = 7\n\n")
+        );
+    }
+
+    #[test]
+    fn untyped_default_preserves_rounded_integers_in_all_three_spellings() {
+        let schema = br#"{"type":"object","additionalProperties":false,"properties":{
+            "options":{"default":{"a":9007199254740993,"b":9007199254740993.0,"c":9007199254740993e0}}
+        }}"#;
+        assert_eq!(
+            generate_from_bytes(schema).unwrap().source,
+            "schema Values:\n    options: any = {\"a\": 9007199254740993, \"b\": 9007199254740993, \"c\": 9007199254740993}\n\n"
+        );
+    }
+
+    #[test]
+    fn untyped_default_uses_js_spelling_for_exactly_representable_numbers() {
+        let schema = br#"{"type":"object","additionalProperties":false,"properties":{
+            "options":{"default":{"id":1000000000000000128,"decimal":1000000000000000128.0}}
+        }}"#;
+        assert_eq!(
+            generate_from_bytes(schema).unwrap().source,
+            concat!(
+                "schema Values:\n",
+                "    options: any = {\"decimal\": 1000000000000000100, \"id\": 1000000000000000100}\n\n"
+            )
+        );
+    }
+
+    #[test]
+    fn number_default_overflow_preserves_signed_literals_and_other_fields() {
+        let schema = br#"{"type":"object","additionalProperties":false,"properties":{
+            "limit":{"type":"number","default":1e400},
+            "port":{"type":"integer","default":7},
+            "minimum":{"type":"number","default":-1e400}
+        }}"#;
+        assert_eq!(
+            generate_from_bytes(schema).unwrap().source,
+            "schema Values:\n    limit: float = Infinity\n    minimum: float = -Infinity\n    port: int = 7\n\n"
+        );
+    }
+
+    #[test]
+    fn untyped_default_overflow_preserves_nested_signed_literals() {
+        let schema = br#"{"type":"object","additionalProperties":false,"properties":{
+            "options":{"default":{"limits":[-1e400,1e400]}},
+            "port":{"type":"integer","default":7}
+        }}"#;
+        assert_eq!(
+            generate_from_bytes(schema).unwrap().source,
+            "schema Values:\n    options: any = {\"limits\": [-Infinity, Infinity]}\n    port: int = 7\n\n"
+        );
+    }
+
+    #[test]
+    fn overflowing_integer_default_leaves_other_defaults_intact() {
+        let schema = br#"{"type":"object","properties":{
+            "limit":{"type":"integer","default":1e400},
+            "port":{"type":"integer","default":7}
+        }}"#;
+        let source = generate_from_bytes(schema).unwrap().source;
+        assert!(source.contains("    limit?: int\n"), "{source}");
+        assert!(source.contains("    port: int = 7\n"), "{source}");
+    }
+
+    #[test]
+    fn number_defaults_use_the_same_js_spelling() {
+        let generate = |token: &str| {
+            let schema = format!(
+                r#"{{"type":"object","properties":{{"limit":{{"type":"number","default":{token}}}}}}}"#
+            );
+            generate_from_bytes(schema.as_bytes()).unwrap().source
+        };
+        let integer = generate("1000000000000000128");
+        assert_eq!(integer, generate("1000000000000000128.0"));
+        assert!(
+            integer.contains("    limit: float = 1000000000000000100\n"),
+            "{integer}"
+        );
+    }
+
+    #[test]
+    fn unused_defaults_do_not_hide_chart_fields() {
+        let schema = br#"{"type":"object","default":{"limit":1e400},"properties":{
+            "port":{"type":"integer","default":7},
+            "labels":{"type":"object","default":{"limit":1e400}}
+        }}"#;
+        let source = generate_from_bytes(schema).unwrap().source;
+        assert!(source.contains("    port: int = 7\n"), "{source}");
+        assert!(source.contains("    labels?: ValuesLabels\n"), "{source}");
+    }
+
+    #[test]
+    fn integer_defaults_use_the_exact_decimal_value() {
+        let schema = br#"{"type":"object","properties":{
+            "decimal":{"type":"integer","default":9007199254740993.0},
+            "scaled":{"type":"integer","default":-9007199254740993000e-3},
+            "shifted":{"type":"integer","default":0.009007199254740993e18}
+        }}"#;
+        let source = generate_from_bytes(schema).unwrap().source;
+        assert!(
+            source.contains("    decimal: int = 9007199254740993\n"),
+            "{source}"
+        );
+        assert!(
+            source.contains("    scaled: int = -9007199254740993\n"),
+            "{source}"
+        );
+        assert!(
+            source.contains("    shifted: int = 9007199254740993\n"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn chart_source_preserves_host_bytes_and_integer_defaults() {
+        let schema = br#"{"type":"object","properties":{
+            "labels":{"type":"object"},
+            "empty":{"type":"object","additionalProperties":false},
+            "account":{"type":"integer","default":9007199254740993},
+            "ratio":{"type":"number","default":1.0},
+            "fraction":{"type":"number","default":1000000000000000.25},
+            "untyped":{"default":null}
+        }}"#;
+        assert_eq!(
+            generate_from_bytes(schema).unwrap().source,
+            concat!(
+                "schema ValuesEmpty:\n    check:\n        True\n\n\n",
+                "schema ValuesLabels:\n    [str]: any\n\n\n",
+                "schema Values:\n    [str]: any\n    account: int = 9007199254740993\n",
+                "    empty?: ValuesEmpty\n    fraction: float = 1000000000000000.2\n",
+                "    labels?: ValuesLabels\n    ratio: float = 1\n    untyped: any = None\n\n"
+            )
+        );
+    }
+
+    #[test]
     fn properties_without_root_type_generate_values() {
         let out =
             generate_from_bytes(br#"{"properties":{"replicas":{"type":"integer"}}}"#).unwrap();
@@ -517,13 +841,16 @@ mod tests {
 
     #[test]
     fn empty_object_keywords_still_identify_an_object_root() {
-        for input in [
-            r#"{"properties":{}}"#,
-            r#"{"patternProperties":{}}"#,
-            r#"{"additionalProperties":false}"#,
+        for (input, body) in [
+            (r#"{"properties":{}}"#, "    [str]: any"),
+            (r#"{"patternProperties":{}}"#, "    [str]: any"),
+            (
+                r#"{"additionalProperties":false}"#,
+                "    check:\n        True",
+            ),
         ] {
             let out = generate_from_bytes(input.as_bytes()).unwrap();
-            assert_eq!(out.source, "schema Values:\n    _: any = None\n\n");
+            assert_eq!(out.source, format!("schema Values:\n{body}\n\n"));
         }
         assert!(generate_from_bytes(b"{}").unwrap().source.is_empty());
     }
@@ -562,7 +889,7 @@ mod tests {
         assert!(out.source.starts_with("schema Values:"));
         assert_eq!(
             out.source,
-            "schema Values:\n    debug: bool = False\n    name: str = \"hello\"\n    ratio: float = 0.5\n    replicaCount: int = 1\n\n"
+            "schema Values:\n    [str]: any\n    debug: bool = False\n    name: str = \"hello\"\n    ratio: float = 0.5\n    replicaCount: int = 1\n\n"
         );
     }
 
@@ -840,13 +1167,26 @@ mod tests {
     }
 
     #[test]
-    fn empty_object_schema_gets_passthrough_field() {
-        // Empty objects are legal JSON Schema but KCL schemas need a
-        // body. Ensure we emit the placeholder field without crashing.
+    fn empty_object_schema_accepts_arbitrary_keys() {
         let input = br#"{ "type": "object", "properties": {} }"#;
         let out = generate_from_bytes(input).unwrap();
-        assert!(out.source.contains("schema Values:"), "{}", out.source);
-        assert!(out.source.contains("_: any = None"), "{}", out.source);
+        assert_eq!(out.source, "schema Values:\n    [str]: any\n\n");
+    }
+
+    #[test]
+    fn deep_additional_properties_keep_values_open_and_preserve_port() {
+        let schema = [
+            r#"{"type":"object","properties":{"port":{"type":"integer","default":7}},"additionalProperties":"#,
+            &r#"{"type":"object","properties":{"x":"#.repeat(64),
+            r#"{"type":"string"}"#,
+            &"}}".repeat(64),
+            "}",
+        ]
+        .concat();
+        assert_eq!(
+            generate_from_bytes(schema.as_bytes()).unwrap().source,
+            "schema Values:\n    [str]: any\n    port: int = 7\n\n"
+        );
     }
 
     #[test]
@@ -854,6 +1194,18 @@ mod tests {
         let input = b"not json {{{";
         let err = generate_from_bytes(input).unwrap_err();
         assert!(matches!(err, ValuesSchemaError::Parse(_)));
+    }
+
+    #[test]
+    fn malformed_schema_nodes_do_not_generate_values() {
+        for source in [
+            r#"["object"]"#,
+            r#"{"type":"object","properties":{"x":["integer"]}}"#,
+            r#"{"type":"object","additionalProperties":null}"#,
+            r#"{"additionalProperties":{"properties":{"x":{"items":{"additionalProperties":{"required":[7]}}}}}}"#,
+        ] {
+            assert!(generate_from_bytes(source.as_bytes()).is_err());
+        }
     }
 
     #[test]

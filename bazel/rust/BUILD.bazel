@@ -65,6 +65,7 @@ rust_library(
     ] + crate_deps(
         [
             "base64",
+            "ryu-js",
             "serde",
             "serde_json",
             "serde_yaml",
