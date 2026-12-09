@@ -1,7 +1,7 @@
 import { Console, Effect, FileSystem, Option, Path, Schema } from "effect"
 import { osMessage } from "../errors"
 import { ExitCode, fail } from "../contract"
-import type { FetchServices } from "../cli"
+import type { FetchServices } from "./context"
 import {
   CRDS_DIR,
   type GeneratedCrds,
@@ -26,7 +26,7 @@ import { skippedName } from "../walk"
  */
 
 /** No `akua.toml` at `path`. */
-export class ManifestMissing extends Schema.TaggedError<ManifestMissing>()("ManifestMissing", {
+export class ManifestMissing extends Schema.TaggedError<ManifestMissing, { readonly brand: unique symbol }>()("ManifestMissing", {
   path: Schema.String
 }) {}
 

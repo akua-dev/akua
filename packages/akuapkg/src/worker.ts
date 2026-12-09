@@ -307,7 +307,7 @@ export class RenderWorker extends Context.Service<RenderWorker, {
             message: `worker exited ${result.exitCode}: ${decoder.decode(result.stderr)}`
           })
         }
-        return yield* Schema.decodeUnknownEffect(response)(decoder.decode(result.stdout)).pipe(
+        return yield* Schema.decodeEffect(response)(decoder.decode(result.stdout)).pipe(
           Effect.mapError((error) => new RenderError({ message: error.message }))
         )
       })
@@ -454,8 +454,9 @@ export class RenderWorker extends Context.Service<RenderWorker, {
           // blocks on its return value, so the plugin program (a nested
           // render included) runs to completion here. Failures become KCL
           // panic envelopes, never exceptions crossing back into the guest.
+          const services = yield* Effect.context<never>()
           const kclPlugin = (method: string, argsJson: string): string =>
-            Effect.runSync(
+            Effect.runSyncWith(services)(
               plugins.invoke({ method, argsJson, scope }).pipe(
                 Effect.catchCause((cause) =>
                   Effect.sync(() => {

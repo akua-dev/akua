@@ -1,6 +1,7 @@
 """The stateless kubelet image credential provider. Public source has no platform dependencies."""
 
 load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 
 exports_files(
     [
@@ -8,6 +9,37 @@ exports_files(
         "tsconfig.json",
         "src/generated/kubelet",
     ],
+    visibility = ["//visibility:public"],
+)
+
+exports_files(
+    glob(
+        ["src/**/*.ts"],
+        exclude = ["src/generated/**"],
+    ),
+    visibility = ["//visibility:public"],
+)
+
+copy_to_bin(
+    name = "tsconfig_bin",
+    srcs = ["tsconfig.json"],
+    visibility = ["//visibility:public"],
+)
+
+# Hand-written TypeScript, tests included; the kubelet schemas under
+# src/generated are written by their generator and checked for drift there.
+filegroup(
+    name = "authored_ts",
+    srcs = glob(
+        ["src/**/*.ts"],
+        exclude = ["src/generated/**"],
+    ),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "generated_srcs",
+    srcs = glob(["src/generated/**/*.ts"]),
     visibility = ["//visibility:public"],
 )
 

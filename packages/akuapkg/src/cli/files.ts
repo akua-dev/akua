@@ -11,7 +11,7 @@ export const joinPath = (base: string, rel: string) =>
 export const readOptional = Effect.fnUntraced(function*(path: string) {
   const fs = yield* FileSystem.FileSystem
   return yield* fs.readFileString(path).pipe(
-    Effect.map(Option.some),
+    Effect.asSome,
     // A missing optional file is represented by None, not a read failure.
     Effect.catchIf((error) => error.reason._tag === "NotFound", discardError(Effect.succeed(Option.none<string>()))),
     Effect.mapError((error) => fail("E_IO", osMessage(error), ExitCode.systemError, path, undefined, error))

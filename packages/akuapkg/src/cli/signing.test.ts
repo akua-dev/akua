@@ -4,7 +4,7 @@ import { provenanceStatement } from "./signing"
 
 describe("publish provenance", () => {
   it.effect("identifies the documented builder and preserves its CLI version", () =>
-    Effect.sync(() => {
+    Effect.gen(function*() {
       const bytes = provenanceStatement({
         reference: "oci://registry.example.test/team/package",
         tag: "1.0.0",
@@ -12,7 +12,7 @@ describe("publish provenance", () => {
         lock: Option.none(),
         version: "0.13.13"
       })
-      const statement = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({
+      const statement = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({
         subject: Schema.Array(Schema.Struct({
           name: Schema.String,
           digest: Schema.Record(Schema.String, Schema.String)

@@ -5,6 +5,7 @@ loads it as an ordinary package of its own workspace.
 """
 
 load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 
 exports_files(
     [
@@ -12,6 +13,24 @@ exports_files(
         "package.json",
         "tsconfig.json",
     ],
+    visibility = ["//visibility:public"],
+)
+
+exports_files(
+    glob(["src/**/*.ts"]),
+    visibility = ["//visibility:public"],
+)
+
+copy_to_bin(
+    name = "tsconfig_bin",
+    srcs = ["tsconfig.json"],
+    visibility = ["//visibility:public"],
+)
+
+# Every hand-written TypeScript source, tests included.
+filegroup(
+    name = "authored_ts",
+    srcs = glob(["src/**/*.ts"]),
     visibility = ["//visibility:public"],
 )
 

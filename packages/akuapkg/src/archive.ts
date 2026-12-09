@@ -9,7 +9,7 @@ import { Bytes, Context, Effect, Schema, Stream } from "effect"
  * covers only the compressed bytes.
  */
 
-export class ArchiveInvalid extends Schema.TaggedError<ArchiveInvalid>()("ArchiveInvalid", {
+export class ArchiveInvalid extends Schema.TaggedError<ArchiveInvalid, { readonly brand: unique symbol }>()("ArchiveInvalid", {
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Defect())
 }) {}

@@ -1,7 +1,13 @@
 import { BunCrypto, BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Console, Effect, FileSystem, Layer } from "effect"
-import { runAkuapkgWith } from "./cli"
+import { type HostAssets, runAkuapkgWith } from "./cli"
+
+/** `remove` edits files only and never loads the render engine. */
+const assets: HostAssets = {
+  artifacts: { worker: "", helm: "", kustomize: "", stdlib: new Map() },
+  loadAddon: () => Effect.runSync(Effect.die("remove must not load the render engine"))
+}
 
 const manifest = (version: string) =>
   `[package]\nname = "web"\nedition = "akua.dev/v1alpha1"\nversion = ${version}\n`
@@ -12,10 +18,7 @@ const removeBase = Effect.fnUntraced(function* (root: string) {
   const exit = yield* runAkuapkgWith(["remove", "base", "--dir", root, "--json"], {
     name: "akuapkg",
     version: "test",
-    assets: {
-      artifacts: { worker: "", helm: "", kustomize: "", stdlib: new Map() },
-      loadAddon: () => Effect.runSync(Effect.die("remove must not load the render engine"))
-    }
+    assets
   }).pipe(
     Effect.provideService(Console.Console, {
       ...globalThis.console,

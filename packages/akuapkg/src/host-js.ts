@@ -166,10 +166,11 @@ export const JsWasmHost = Layer.effect(
           )
         ], { debug: false })
 
-        let guest: { readonly memory: WebAssembly.Memory; readonly alloc: (size: number) => number } | undefined
+        /** Set once the instance exports its memory and allocator; plugin calls before that answer 0. */
+        const guest: { current?: { readonly memory: WebAssembly.Memory; readonly alloc: (size: number) => number } } = {}
         const kclPluginInvokeJsonWasm = (methodPtr: number, argsPtr: number, _kwargsPtr: number): number => {
-          if (guest === undefined) return 0
-          const { alloc, memory } = guest
+          if (guest.current === undefined) return 0
+          const { alloc, memory } = guest.current
           const response = new TextEncoder().encode(
             kclPlugin(readCString(memory, methodPtr) ?? "", readCString(memory, argsPtr) || "[]")
           )
@@ -192,7 +193,7 @@ export const JsWasmHost = Layer.effect(
         if (!isMemory(memory) || !isExport(start) || !isExport(alloc)) {
           return yield* new RenderError({ message: `${name}: missing memory/_start/akua_bridge_alloc exports` })
         }
-        guest = { memory, alloc: (size) => alloc(size) }
+        guest.current = { memory, alloc: (size) => alloc(size) }
 
         const exitCode = yield* Effect.try({
           try: () => wasi.start({ exports: { memory, _start: () => start() } }),

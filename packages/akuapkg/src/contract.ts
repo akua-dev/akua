@@ -30,7 +30,7 @@ export type StructuredError = typeof StructuredError.Type
 export const RenderSummary = Schema.Struct({
   format: Schema.Literal("raw-manifests"),
   target: Schema.String,
-  manifests: Schema.Number,
+  manifests: Schema.Finite,
   hash: Schema.String,
   files: Schema.Array(Schema.String)
 })
@@ -80,8 +80,8 @@ export const CheckOutput = Schema.Struct({
       code: Schema.String,
       message: Schema.String,
       file: Schema.optionalKey(Schema.String),
-      line: Schema.optionalKey(Schema.Number),
-      column: Schema.optionalKey(Schema.Number)
+      line: Schema.optionalKey(Schema.Finite),
+      column: Schema.optionalKey(Schema.Finite)
     })))
   })),
   /** Present when the Package parses. */
@@ -118,9 +118,9 @@ export type TreeOutput = typeof TreeOutput.Type
  * prints the structured error itself, so the runtime only applies the exit
  * code and does not log again.
  */
-export class CliFailure extends Schema.TaggedError<CliFailure>()("CliFailure", {
+export class CliFailure extends Schema.TaggedError<CliFailure, { readonly brand: unique symbol }>()("CliFailure", {
   error: StructuredError,
-  exitCode: Schema.Number,
+  exitCode: Schema.Finite,
   cause: Schema.optionalKey(Schema.Defect())
 }) {
   override get message() {
@@ -139,8 +139,8 @@ export class CliFailure extends Schema.TaggedError<CliFailure>()("CliFailure", {
  * `check` finding issues, `fmt --check` finding changes. Nothing more is
  * printed on stderr.
  */
-export class ExitWith extends Schema.TaggedError<ExitWith>()("ExitWith", {
-  exitCode: Schema.Number
+export class ExitWith extends Schema.TaggedError<ExitWith, { readonly brand: unique symbol }>()("ExitWith", {
+  exitCode: Schema.Finite
 }) {
   override get [Runtime.errorExitCode]() {
     return this.exitCode

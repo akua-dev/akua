@@ -9,7 +9,7 @@ import { cacheRoot, readBounded, sha256, unpackInto } from "./downloads"
  * `<cache>/url/<hex>/<file name>`.
  */
 
-export class UrlFetchFailed extends Schema.TaggedError<UrlFetchFailed>()("UrlFetchFailed", {
+export class UrlFetchFailed extends Schema.TaggedError<UrlFetchFailed, { readonly brand: unique symbol }>()("UrlFetchFailed", {
   cause: Schema.optionalKey(Schema.Defect()),
   message: Schema.String,
   /** Refused because `--offline` forbids the network, not because a fetch failed. */

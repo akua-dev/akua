@@ -4,7 +4,7 @@ import { FetchHttpClient } from "effect/http"
 import { add } from "./cli/add"
 import { cache } from "./cli/cache"
 import { check } from "./cli/check"
-import type { VerbContext } from "./cli/context"
+import type { FetchServices, RenderServices, VerbContext } from "./cli/context"
 import { diff } from "./cli/diff"
 import { exportSchema } from "./cli/export"
 import { fmt } from "./cli/fmt"
@@ -47,15 +47,13 @@ export interface HostAssets {
 }
 
 /** The dependency fetchers (OCI registries, Helm repositories, git remotes, URLs): no sandbox, no addon. */
-export const fetchLayer = Layer.mergeAll(
+export const fetchLayer: FetchServices = Layer.mergeAll(
   Layer.mergeAll(OciRegistry.layer, HelmRepository.layer, UrlSource.layer).pipe(Layer.provide(FetchHttpClient.layer)),
   GitRemote.layer
 )
 
-export type FetchServices = typeof fetchLayer
-
 /** Everything a verb that runs KCL needs: the engines, the dependency fetchers and the worker in the Wasmtime sandbox. */
-export const renderLayer = (assets: HostAssets, limits?: SandboxLimits) =>
+export const renderLayer = (assets: HostAssets, limits?: SandboxLimits): RenderServices =>
   RenderWorker.layer.pipe(
     Layer.provide(KclPlugins.layer),
     Layer.provide(Layer.mergeAll(HelmEngine.layer, KustomizeEngine.layer)),
@@ -66,8 +64,6 @@ export const renderLayer = (assets: HostAssets, limits?: SandboxLimits) =>
     )),
     Layer.provide(NativeSandbox.layer(assets.loadAddon))
   )
-
-export type RenderServices = ReturnType<typeof renderLayer>
 
 /** The command tree, presented as `name` in help and errors. */
 export const akuapkgCommand = (name: string, version: string, assets: HostAssets) => {

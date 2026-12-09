@@ -32,7 +32,7 @@ export const readSidecar = Effect.fnUntraced(function*(path: string) {
   const text = yield* fs.readFileString(path).pipe(
     Effect.mapError((error) => fail("E_IO", `i/o at \`${path}\`: ${osMessage(error)}`, ExitCode.userError))
   )
-  return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Sidecar))(text).pipe(
+  return yield* Schema.decodeEffect(Schema.fromJsonString(Sidecar))(text).pipe(
     Effect.mapError((error) => fail("E_IO", `malformed sidecar at \`${path}\`: ${error.message}`, ExitCode.userError))
   )
 })

@@ -47,7 +47,7 @@ export type ImageCredentialProviderLayers = typeof ImageCredentialProviderLayers
 export const kubeletImageCredentialProvider = {
 	ImageCredentialProviderConfigPath: configFile,
 	ImageCredentialProviderBinDir: binDirectory
-} satisfies typeof KubeletFlags.Type;
+} satisfies KubeletFlags;
 
 /**
  * Only the flags Akua writes. Upstream splits these between KubeletFlags
@@ -85,9 +85,7 @@ export const kubeletImageCredentialProviderArgs = renderKubeletArguments(
 );
 
 /** The registry is fixed before the script reaches the node. */
-export const credentialProviderConfig = (
-	registry: string
-): typeof CredentialProviderConfig.Type => {
+export const credentialProviderConfig = (registry: string): CredentialProviderConfig => {
 	const host = Schema.decodeSync(RegistryHost)(registry);
 	return {
 		apiVersion: 'kubelet.config.k8s.io/v1',

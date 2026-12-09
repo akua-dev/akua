@@ -9,14 +9,14 @@ import { NOT_FOUND } from "./cli/files"
  * matched longest first, on a path boundary, as git's credential helper does.
  */
 
-export class BasicAuth extends Schema.Class<BasicAuth>("akuapkg/host/BasicAuth")({
+export class BasicAuth extends Schema.Class<BasicAuth, { readonly brand: unique symbol }>("akuapkg/host/BasicAuth")({
   username: Schema.String,
   password: Schema.Redacted(Schema.String)
 }) {}
 
 export type HostAuthMap = ReadonlyMap<string, BasicAuth>
 
-export class AuthParseError extends Schema.TaggedError<AuthParseError>()("AuthParseError", {
+export class AuthParseError extends Schema.TaggedError<AuthParseError, { readonly brand: unique symbol }>()("AuthParseError", {
   message: Schema.String
 }) {}
 

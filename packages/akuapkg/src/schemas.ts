@@ -65,8 +65,8 @@ export const LintIssue = Schema.Struct({
   code: Schema.String,
   message: Schema.String,
   file: Schema.optionalKey(Schema.String),
-  line: Schema.optionalKey(Schema.Number),
-  column: Schema.optionalKey(Schema.Number)
+  line: Schema.optionalKey(Schema.Finite),
+  column: Schema.optionalKey(Schema.Finite)
 })
 export type LintIssue = typeof LintIssue.Type
 

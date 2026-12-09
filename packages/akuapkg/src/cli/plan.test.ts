@@ -169,7 +169,7 @@ describe("--plan (cli-contract §4)", () => {
         assets
       }).pipe(Effect.provideService(Console.Console, console))
       expect(code).toBe(0)
-      const planned = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({
+      const planned = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({
         plan: Schema.Literal(true),
         name: Schema.String,
         path: Schema.String,

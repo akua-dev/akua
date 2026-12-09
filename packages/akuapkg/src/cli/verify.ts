@@ -121,7 +121,7 @@ const attestationViolation = Effect.fnUntraced(function*(entry: LockedPackage, p
       detail: payload.failure.message
     })
   }
-  const statement = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Statement))(
+  const statement = yield* Schema.decodeEffect(Schema.fromJsonString(Statement))(
     new TextDecoder().decode(payload.success)
   ).pipe(Effect.result)
   if (statement._tag === "Failure") {
@@ -317,7 +317,7 @@ const tarballVerify = (context: Pick<VerbContext, "fetchers" | "version">, flags
         ),
         Effect.flatMap((relative) =>
           Option.isSome(relative)
-            ? readKey(joinPath(flags.dir, relative.value)).pipe(Effect.map(Option.some))
+            ? readKey(joinPath(flags.dir, relative.value)).pipe(Effect.asSome)
             : Effect.succeedNone
         )
       )

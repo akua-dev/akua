@@ -1,4 +1,11 @@
+import { Effect, Schema } from "effect"
 import * as YAML from "yaml"
+
+/** Engine output that is not YAML; `cause` is the YAML library's own error. */
+export class EngineYamlInvalid extends Schema.TaggedError<EngineYamlInvalid, { readonly brand: unique symbol }>()(
+  "EngineYamlInvalid",
+  { cause: Schema.Defect() }
+) {}
 
 /**
  * Engine output (Helm, Kustomize) as the previous release read it, so a
@@ -12,18 +19,28 @@ import * as YAML from "yaml"
  * - Mapping keys reach KCL sorted, as the previous JSON bridge delivered them.
  * - Empty documents (`---` separators, `{}`) are dropped.
  */
-export const parseEngineManifests = (text: string): Array<unknown> => {
-  const documents = YAML.parseAllDocuments(normalizeLegacyOctal(text), {
-    customTags: (tags) => [LEADING_ZERO_STRING, ...tags]
-  })
-  if (!Array.isArray(documents)) return []
-  const failed = documents.find((document) => document.errors.length > 0)
-  if (failed !== undefined) throw failed.errors[0]
-  return documents
-    .map((document) => document.toJS())
-    .filter((value) => !isEmptyDocument(value))
-    .map(sortKeys)
-}
+export const parseEngineManifests = (text: string): Effect.Effect<Array<unknown>, EngineYamlInvalid> =>
+  Effect.try({
+    try: () =>
+      YAML.parseAllDocuments(normalizeLegacyOctal(text), {
+        customTags: (tags) => [LEADING_ZERO_STRING, ...tags]
+      }),
+    catch: (cause) => new EngineYamlInvalid({ cause })
+  }).pipe(
+    Effect.flatMap((documents) => {
+      if (!Array.isArray(documents)) return Effect.succeed([])
+      const failure = documents.find((document) => document.errors.length > 0)?.errors[0]
+      if (failure !== undefined) return Effect.fail(new EngineYamlInvalid({ cause: failure }))
+      return Effect.try({
+        try: () =>
+          documents
+            .map((document) => document.toJS())
+            .filter((value) => !isEmptyDocument(value))
+            .map(sortKeys),
+        catch: (cause) => new EngineYamlInvalid({ cause })
+      })
+    })
+  )
 
 /** Leading-zero digit strings that are not numbers in serde_yaml's YAML 1.2. */
 const LEADING_ZERO_STRING: YAML.ScalarTag = {

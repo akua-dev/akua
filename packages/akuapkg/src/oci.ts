@@ -15,7 +15,7 @@ import { cacheRoot as defaultCacheRoot, readBounded, sha256, unpackInto } from "
  * when `[signing].cosign_public_key` is set, a keyed cosign signature.
  */
 
-export class OciPullFailed extends Schema.TaggedError<OciPullFailed>()("OciPullFailed", {
+export class OciPullFailed extends Schema.TaggedError<OciPullFailed, { readonly brand: unique symbol }>()("OciPullFailed", {
   cause: Schema.optionalKey(Schema.Defect()),
   /** E_DEP_RESOLVE, E_DEP_NOT_FOUND, E_COSIGN_VERIFY or E_COSIGN_SIG_MISSING. */
   code: Schema.String,
@@ -34,7 +34,7 @@ const OCI_EMPTY_CONFIG = "application/vnd.oci.image.config.v1+json"
 const DSSE_LAYER = "application/vnd.dsse.envelope.v1+json"
 
 /** A registry refused or failed an upload. */
-export class OciPushFailed extends Schema.TaggedError<OciPushFailed>()("OciPushFailed", {
+export class OciPushFailed extends Schema.TaggedError<OciPushFailed, { readonly brand: unique symbol }>()("OciPushFailed", {
   cause: Schema.optionalKey(Schema.Defect()),
   message: Schema.String
 }) {}
@@ -80,7 +80,7 @@ const Manifest = Schema.Struct({
   layers: Schema.Array(Schema.Struct({
     mediaType: Schema.String,
     digest: Schema.String,
-    size: Schema.optionalKey(Schema.Number),
+    size: Schema.optionalKey(Schema.Finite),
     annotations: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
   })),
   annotations: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
@@ -236,7 +236,7 @@ export class OciRegistry extends Context.Service<OciRegistry, {
         )
         const read = (file: string) =>
           fs.readFileString(file).pipe(
-            Effect.map(Option.some),
+            Effect.asSome,
             // An absent optional auth file contributes no credentials.
             Effect.catchIf((error) => error.reason._tag === "NotFound", discardError(Effect.succeed(Option.none<string>()))),
             Effect.mapError((error) => failed(`auth config parse error: i/o reading auth config at ${file}: ${error.message}`, "E_DEP_RESOLVE", error))
@@ -268,7 +268,7 @@ export class OciRegistry extends Context.Service<OciRegistry, {
         if (Option.isSome(docker)) {
           const text = yield* read(docker.value)
           if (Option.isSome(text)) {
-            const config = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(DockerConfig))(text.value).pipe(
+            const config = yield* Schema.decodeEffect(Schema.fromJsonString(DockerConfig))(text.value).pipe(
               // Docker JSON/schema issues can retain encoded registry credentials.
               Effect.mapError(discardError(parseError(docker.value)))
             )
@@ -607,7 +607,7 @@ export class OciRegistry extends Context.Service<OciRegistry, {
           limit: MAX_MANIFEST_BYTES,
           token
         }).pipe(
-          Effect.map(Option.some),
+          Effect.asSome,
           // A missing optional attestation sidecar is reported as unsigned.
           Effect.catchIf((error) => / returned 404 /.test(error.message), discardError(Effect.succeedNone))
         )

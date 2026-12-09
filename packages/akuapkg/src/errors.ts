@@ -1,30 +1,30 @@
 import { type PlatformError, Schema } from "effect"
 
-export class WasmLoadError extends Schema.TaggedError<WasmLoadError>()("WasmLoadError", {
+export class WasmLoadError extends Schema.TaggedError<WasmLoadError, { readonly brand: unique symbol }>()("WasmLoadError", {
   module: Schema.String,
   cause: Schema.Defect()
 }) {}
 
-export class EngineError extends Schema.TaggedError<EngineError>()("EngineError", {
+export class EngineError extends Schema.TaggedError<EngineError, { readonly brand: unique symbol }>()("EngineError", {
   engine: Schema.String,
   message: Schema.String,
   /** CLI contract code when the failure has a specific one (a sandbox budget). */
   code: Schema.optional(Schema.String)
 }) {}
 
-export class PluginError extends Schema.TaggedError<PluginError>()("PluginError", {
+export class PluginError extends Schema.TaggedError<PluginError, { readonly brand: unique symbol }>()("PluginError", {
   plugin: Schema.String,
   message: Schema.String,
   /** CLI contract code when the failure has a specific one (e.g. `E_STRICT_UNTYPED_CHART`). */
   code: Schema.optional(Schema.String)
 }) {}
 
-export class RenderError extends Schema.TaggedError<RenderError>()("RenderError", {
+export class RenderError extends Schema.TaggedError<RenderError, { readonly brand: unique symbol }>()("RenderError", {
   message: Schema.String
 }) {}
 
 /** A Package program whose top level is not a mapping with a `resources` sequence. */
-export class ProgramShape extends Schema.TaggedError<ProgramShape>()("ProgramShape", {
+export class ProgramShape extends Schema.TaggedError<ProgramShape, { readonly brand: unique symbol }>()("ProgramShape", {
   problem: Schema.Literals(["NotAMapping", "NoResources", "ResourcesNotASequence"]),
   /** What the top level, or `resources`, is instead (`sequence`, `string`, ...). */
   got: Schema.String
@@ -42,7 +42,7 @@ export class ProgramShape extends Schema.TaggedError<ProgramShape>()("ProgramSha
 }
 
 /** A guest stopped by the sandbox (limit hit) or by a trap. */
-export class GuestFailure extends Schema.TaggedError<GuestFailure>()("GuestFailure", {
+export class GuestFailure extends Schema.TaggedError<GuestFailure, { readonly brand: unique symbol }>()("GuestFailure", {
   module: Schema.String,
   reason: Schema.Literals(["OutOfFuel", "MemoryLimit", "Trap"]),
   detail: Schema.String
@@ -66,7 +66,7 @@ export class GuestFailure extends Schema.TaggedError<GuestFailure>()("GuestFailu
 }
 
 /** A Package entry whose real path lies outside the Package (symlink escape). */
-export class PathEscape extends Schema.TaggedError<PathEscape>()("PathEscape", {
+export class PathEscape extends Schema.TaggedError<PathEscape, { readonly brand: unique symbol }>()("PathEscape", {
   path: Schema.String
 }) {
   override get message() {
@@ -75,7 +75,7 @@ export class PathEscape extends Schema.TaggedError<PathEscape>()("PathEscape", {
 }
 
 /** No Package file at `path`. */
-export class PackageMissing extends Schema.TaggedError<PackageMissing>()("PackageMissing", {
+export class PackageMissing extends Schema.TaggedError<PackageMissing, { readonly brand: unique symbol }>()("PackageMissing", {
   path: Schema.String
 }) {
   override get message() {
@@ -84,26 +84,26 @@ export class PackageMissing extends Schema.TaggedError<PackageMissing>()("Packag
 }
 
 /** The inputs file at `path` could not be read; `message` is the OS reason. */
-export class InputsMissing extends Schema.TaggedError<InputsMissing>()("InputsMissing", {
+export class InputsMissing extends Schema.TaggedError<InputsMissing, { readonly brand: unique symbol }>()("InputsMissing", {
   path: Schema.String,
   message: Schema.String
 }) {}
 
 /** The inputs file at `path` is not JSON or YAML. */
-export class InputsParseError extends Schema.TaggedError<InputsParseError>()("InputsParseError", {
+export class InputsParseError extends Schema.TaggedError<InputsParseError, { readonly brand: unique symbol }>()("InputsParseError", {
   path: Schema.String,
   message: Schema.String
 }) {}
 
 /** `akua.toml` is not a valid manifest; `code` is the contract code (`E_MANIFEST_*`). */
-export class ManifestInvalid extends Schema.TaggedError<ManifestInvalid>()("ManifestInvalid", {
+export class ManifestInvalid extends Schema.TaggedError<ManifestInvalid, { readonly brand: unique symbol }>()("ManifestInvalid", {
   path: Schema.String,
   code: Schema.String,
   message: Schema.String
 }) {}
 
 /** `akua.lock` is not a valid lockfile. */
-export class LockInvalid extends Schema.TaggedError<LockInvalid>()("LockInvalid", {
+export class LockInvalid extends Schema.TaggedError<LockInvalid, { readonly brand: unique symbol }>()("LockInvalid", {
   path: Schema.String,
   message: Schema.String
 }) {}
@@ -112,7 +112,7 @@ export class LockInvalid extends Schema.TaggedError<LockInvalid>()("LockInvalid"
  * A dependency could not be resolved. `code` is `E_DEP_RESOLVE`, or a more
  * specific contract code (`E_PATH_ESCAPE`, `E_COSIGN_VERIFY`, ...).
  */
-export class DependencyUnresolved extends Schema.TaggedError<DependencyUnresolved>()("DependencyUnresolved", {
+export class DependencyUnresolved extends Schema.TaggedError<DependencyUnresolved, { readonly brand: unique symbol }>()("DependencyUnresolved", {
   cause: Schema.optionalKey(Schema.Defect()),
   dependency: Schema.String,
   code: Schema.String,
@@ -122,7 +122,7 @@ export class DependencyUnresolved extends Schema.TaggedError<DependencyUnresolve
 }) {}
 
 /** A host file the render needed could not be read or written. */
-export class IoError extends Schema.TaggedError<IoError>()("IoError", {
+export class IoError extends Schema.TaggedError<IoError, { readonly brand: unique symbol }>()("IoError", {
   message: Schema.String,
   cause: Schema.Defect()
 }) {}
@@ -144,7 +144,7 @@ const HostErrorReason = Schema.Union([
 ])
 
 /** Everything a render fails with, by `reason`. */
-export class HostError extends Schema.TaggedError<HostError>()("HostError", {
+export class HostError extends Schema.TaggedError<HostError, { readonly brand: unique symbol }>()("HostError", {
   reason: HostErrorReason
 }) {
   override get message() {
@@ -153,14 +153,11 @@ export class HostError extends Schema.TaggedError<HostError>()("HostError", {
 
   /** A render failure as a `HostError`; file-system failures become `IoError`. */
   static from(error: HostError | typeof HostErrorReason.Type | PlatformError.PlatformError): HostError {
-    switch (error._tag) {
-      case "HostError":
-        return error
-      case "PlatformError":
-        return new HostError({ reason: new IoError({ message: error.message, cause: error }) })
-      default:
-        return new HostError({ reason: error })
+    if (error._tag === "HostError") return error
+    if (error._tag === "PlatformError") {
+      return new HostError({ reason: new IoError({ message: error.message, cause: error }) })
     }
+    return new HostError({ reason: error })
   }
 }
 
@@ -170,14 +167,9 @@ export class HostError extends Schema.TaggedError<HostError>()("HostError", {
  * error keeps its message.
  */
 export const osMessage = (error: { readonly message: string; readonly reason?: { readonly _tag: string } }) => {
-  switch (error.reason?._tag) {
-    case "NotFound":
-      return "No such file or directory (os error 2)"
-    case "PermissionDenied":
-      return "Permission denied (os error 13)"
-    case "AlreadyExists":
-      return "File exists (os error 17)"
-    default:
-      return error.message
-  }
+  const tag = error.reason?._tag
+  if (tag === "NotFound") return "No such file or directory (os error 2)"
+  if (tag === "PermissionDenied") return "Permission denied (os error 13)"
+  if (tag === "AlreadyExists") return "File exists (os error 17)"
+  return error.message
 }

@@ -73,10 +73,9 @@ export class KclPlugins extends Context.Service<KclPlugins, {
       })
 
       const parseManifests = Effect.fn("KclPlugins.parseManifests")(function*(plugin: string, yaml: string) {
-        return yield* Effect.try({
-          try: () => parseEngineManifests(yaml),
-          catch: (cause) => new PluginError({ plugin, message: `parsing output as YAML: ${String(cause)}` })
-        })
+        return yield* parseEngineManifests(yaml).pipe(
+          Effect.mapError((error) => new PluginError({ plugin, message: `parsing output as YAML: ${String(error.cause)}` }))
+        )
       })
 
       const packageDir = Effect.fn("KclPlugins.packageDir")(function*(plugin: string, pkg: Snapshot, path: string) {

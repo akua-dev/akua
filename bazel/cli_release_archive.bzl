@@ -93,13 +93,26 @@ def _cli_release_archive_impl(ctx):
             progress_message = "Packaging public CLI archive {}".format(target_id),
         )
 
-    output = ctx.actions.declare_directory(ctx.attr.out)
+    output = _assemble(ctx, ctx.attr.out, ctx.info_file if ctx.attr.stamp else None, parts, stage, sources)
+
+    # Tests validate the same archives but supply their own release provenance.
+    # Request their assembly only through its output group; both use the same five parts.
+    fixture = _assemble(ctx, ctx.attr.out + "-test", None, parts, stage, sources) if ctx.attr.stamp else output
+    return [
+        DefaultInfo(files = depset([output])),
+        OutputGroupInfo(unstamped = depset([fixture])),
+    ]
+
+def _assemble(ctx, name, status, parts, stage, sources):
+    bun = ctx.toolchains[BUN_TOOLCHAIN_TYPE].executable
+    zipper = ctx.file.zipper
+    output = ctx.actions.declare_directory(name)
     args = ctx.actions.args()
     args.add(bun.path)
-    args.add(program)
+    args.add(_repository_path(ctx.file.program))
     args.add("assemble")
     args.add(ctx.file.package_json.path)
-    args.add(ctx.info_file.path if ctx.attr.stamp else _UNSTAMPED)
+    args.add(status.path if status else _UNSTAMPED)
     args.add(output.path)
     args.add(ctx.attr.package_version)
     args.add(zipper.path)
@@ -109,14 +122,14 @@ def _cli_release_archive_impl(ctx):
     ctx.actions.run_shell(
         command = stage,
         arguments = [args],
-        inputs = depset(sources + node_modules + [ctx.file.package_json] + ([ctx.info_file] if ctx.attr.stamp else []) + [parts[id] for id in _RELEASE_TARGETS]),
+        inputs = depset(sources + ctx.files.node_modules + [ctx.file.package_json] + ([status] if status else []) + [parts[id] for id in _RELEASE_TARGETS]),
         outputs = [output],
         tools = [bun, zipper],
         execution_requirements = {"block-network": "1"},
         mnemonic = "CliReleaseArchiveAssemble",
         progress_message = "Assembling five public CLI archives",
     )
-    return [DefaultInfo(files = depset([output]))]
+    return output
 
 cli_release_archive = rule(
     implementation = _cli_release_archive_impl,

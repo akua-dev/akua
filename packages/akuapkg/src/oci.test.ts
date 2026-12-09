@@ -1,6 +1,6 @@
 import { BunCrypto, BunServices } from '@effect/platform-bun';
 import { expect, it } from '@effect/vitest';
-import { Cause, ConfigProvider, Console, Effect, FileSystem, Layer, Option, Path } from 'effect';
+import { Cause, ConfigProvider, Console, Effect, FileSystem, Layer, Option, Path, Unify } from 'effect';
 import { HttpClient, HttpClientError, HttpClientResponse } from 'effect/http';
 import { Command } from 'effect/cli';
 import { ArchiveInvalid } from './archive';
@@ -353,12 +353,7 @@ it.live.each([
 							? ['--public-key', `${directory}/public.pem`]
 							: [])
 					]).pipe(Effect.flip);
-		const failure = yield* isolated(
-			directory,
-			Effect.gen(function* () {
-				return yield* action;
-			})
-		);
+		const failure = yield* isolated(directory, Unify.unify(action));
 		expect('cause' in failure ? failure.cause : undefined).toMatchObject({ _tag: tag });
 	}).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layer)))
 );
@@ -383,7 +378,7 @@ it.live.each([
 					fetch: () => new Response('refused', { status: 403 })
 				})
 			),
-			(server) => Effect.sync(() => server.stop(true))
+			(server) => Effect.promise(() => server.stop(true))
 		);
 		const source =
 			kind === 'oci'
@@ -432,12 +427,7 @@ it.live.each([
 						directory,
 						'--json'
 					]).pipe(Effect.flip);
-		const failure = yield* isolated(
-			directory,
-			Effect.gen(function* () {
-				return yield* action;
-			})
-		);
+		const failure = yield* isolated(directory, Unify.unify(action));
 		expect(failure).toBeInstanceOf(boundary === 'resolve' ? DependencyUnresolved : CliFailure);
 		const expectedTag = {
 			oci: 'OciPullFailed',

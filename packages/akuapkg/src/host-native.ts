@@ -56,7 +56,9 @@ const returned = Effect.fnUntraced(function*(module: string, outcome: Outcome) {
       return outcome.values
     case "Exited":
       return yield* new EngineError({ engine: module, message: `exited ${outcome.code}` })
-    default:
+    case "MemoryLimit":
+    case "OutOfFuel":
+    case "Trap":
       return yield* guestFailure(module, outcome)
   }
 })
@@ -275,7 +277,9 @@ export const NativeWasmHost = (limits: SandboxLimits = DEFAULT_LIMITS) =>
                       stdout: instance.stdout(),
                       stderr: instance.stderr()
                     }
-                  default:
+                  case "MemoryLimit":
+                  case "OutOfFuel":
+                  case "Trap":
                     return yield* guestFailure(name, outcome, guestPanic(instance.stderr()))
                 }
               }))

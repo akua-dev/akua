@@ -25,7 +25,7 @@ import { collectFiles, comparePaths, skippedName } from "./walk"
  * fixed gzip header. Re-packing unchanged sources gives the same digest.
  */
 
-export class PackageTarError extends Schema.TaggedError<PackageTarError>()("PackageTarError", {
+export class PackageTarError extends Schema.TaggedError<PackageTarError, { readonly brand: unique symbol }>()("PackageTarError", {
   message: Schema.String
 }) {}
 

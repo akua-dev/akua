@@ -1,5 +1,5 @@
 import { expect, it } from '@effect/vitest';
-import { Cause, ConfigProvider, Effect, Result, Sink, Stream } from 'effect';
+import { Cause, ConfigProvider, Effect, Layer, Result, Sink, Stream } from 'effect';
 import * as Stdio from 'effect/Stdio';
 import { Base64Url } from 'effect/encoding';
 import { credentialProviderProgram } from './Program';
@@ -15,24 +15,26 @@ const execute = Effect.fnUntraced(function* (
 	const text = (value: string | Uint8Array) =>
 		typeof value === 'string' ? value : new TextDecoder().decode(value);
 	const result = yield* credentialProviderProgram.pipe(
-		Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))),
 		Effect.provide(
-			Stdio.layerTest({
-				stdin,
-				stdout: () =>
-					Sink.forEach((value) =>
-						Effect.sync(() => {
-							stdout.push(text(value));
-						})
-					),
-				stderr: () =>
-					Sink.forEach((value) =>
-						Effect.sync(() => {
-							stderr.push(text(value));
-						})
-					),
-				...overrides
-			})
+			Layer.merge(
+				ConfigProvider.layer(ConfigProvider.fromEnvRecord(env)),
+				Stdio.layerTest({
+					stdin,
+					stdout: () =>
+						Sink.forEach((value) =>
+							Effect.sync(() => {
+								stdout.push(text(value));
+							})
+						),
+					stderr: () =>
+						Sink.forEach((value) =>
+							Effect.sync(() => {
+								stderr.push(text(value));
+							})
+						),
+					...overrides
+				})
+			)
 		),
 		Effect.exit
 	);

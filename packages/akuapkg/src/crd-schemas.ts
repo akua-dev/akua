@@ -19,7 +19,7 @@ import { resolveInSnapshot, type Snapshot } from "./snapshot"
 /** Bumped whenever the generated KCL changes for the same CRDs. */
 export const CRD_CONVERTER_VERSION = "1"
 
-export class CrdsInvalid extends Schema.TaggedError<CrdsInvalid>()("CrdsInvalid", {
+export class CrdsInvalid extends Schema.TaggedError<CrdsInvalid, { readonly brand: unique symbol }>()("CrdsInvalid", {
   message: Schema.String
 }) {}
 

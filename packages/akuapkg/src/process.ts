@@ -35,9 +35,9 @@ export interface RenderProcessOptions extends ExecutableOptions {
 }
 
 /** The executable reported a contract failure (its structured error and exit code). */
-export class AkuapkgFailure extends Schema.TaggedError<AkuapkgFailure>()("AkuapkgFailure", {
+export class AkuapkgFailure extends Schema.TaggedError<AkuapkgFailure, { readonly brand: unique symbol }>()("AkuapkgFailure", {
   error: StructuredError,
-  exitCode: Schema.Number
+  exitCode: Schema.Finite
 }) {
   override get message() {
     return `${this.error.code}: ${this.error.message}`
@@ -50,7 +50,7 @@ export class AkuapkgFailure extends Schema.TaggedError<AkuapkgFailure>()("Akuapk
 }
 
 /** The executable could not be run, or ended without the contract's output. */
-export class AkuapkgProcessError extends Schema.TaggedError<AkuapkgProcessError>()("AkuapkgProcessError", {
+export class AkuapkgProcessError extends Schema.TaggedError<AkuapkgProcessError, { readonly brand: unique symbol }>()("AkuapkgProcessError", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect())
 }) {}
@@ -136,7 +136,7 @@ const runVerb = Effect.fnUntraced(function*(
 const decodeOutput = <S extends Schema.Codec<unknown, string>>(verb: string, schema: S) =>
 (result: { readonly stdout: string; readonly exitCode: number }) =>
   result.exitCode === ExitCode.success
-    ? Schema.decodeUnknownEffect(schema)(result.stdout).pipe(
+    ? Schema.decodeEffect(schema)(result.stdout).pipe(
       Effect.mapError((cause) => new AkuapkgProcessError({ message: `${verb} printed no ${verb} output`, cause }))
     )
     : Effect.fail(new AkuapkgProcessError({ message: `${verb} exited ${result.exitCode}: ${result.stdout.trim()}` }))
@@ -174,7 +174,7 @@ export const checkWithExecutable = Effect.fn("checkWithExecutable")(function*(
   const path = yield* Path.Path
   const workspace = path.resolve(options.workspace)
   const result = yield* runVerb(options, "check", ["--dir", workspace], workspace)
-  return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(CheckOutput))(result.stdout).pipe(
+  return yield* Schema.decodeEffect(Schema.fromJsonString(CheckOutput))(result.stdout).pipe(
     Effect.mapError((cause) =>
       new AkuapkgProcessError({ message: `check exited ${result.exitCode} without a verdict`, cause })
     )
@@ -247,9 +247,9 @@ export const OciPackageInspection = Schema.Struct({
   tag: Schema.String,
   manifest_digest: Schema.String,
   layer_digest: Schema.String,
-  compressed_size_bytes: Schema.Number,
-  uncompressed_size_bytes: Schema.Number,
-  file_count: Schema.Number,
+  compressed_size_bytes: Schema.Finite,
+  uncompressed_size_bytes: Schema.Finite,
+  file_count: Schema.Finite,
   package_name: Schema.NullOr(Schema.String),
   package_version: Schema.NullOr(Schema.String),
   package_edition: Schema.NullOr(Schema.String),
@@ -286,7 +286,7 @@ export const VendorAddOutput = Schema.Struct({
   source_ref: Schema.String,
   path: Schema.String,
   digest: Schema.String,
-  size_bytes: Schema.Number,
+  size_bytes: Schema.Finite,
   wrote: Schema.Boolean,
   replaced: Schema.Boolean
 })

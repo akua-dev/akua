@@ -10,7 +10,13 @@
 		"exactOptionalPropertyTypes": true,
 		"noImplicitOverride": true,
 		"noEmit": true,
-		"skipLibCheck": true
+		"skipLibCheck": true,
+		"plugins": [
+			{
+				"name": "@effect/language-service",
+				"allowedUnstableApis": ["effect", "@effect"]
+			}
+		]
 	},
 	"include": ["src"]
 }

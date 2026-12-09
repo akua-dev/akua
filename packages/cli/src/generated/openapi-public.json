@@ -23469,7 +23469,7 @@
                     "items": {
                       "$ref": "#/components/schemas/OperationViolation"
                     },
-                    "description": "Each precondition that failed, like `google.rpc.PreconditionFailure`. A Package version that fails with `image-unresolvable` lists every image it could not resolve."
+                    "description": "Each violation that failed the Operation. A Package version that fails with `image-unresolvable` lists every image it could not resolve, like `google.rpc.PreconditionFailure`. One that fails with `invalid-values-schema` has `code` 3 (`INVALID_ARGUMENT`) and lists every keyword of its values schema outside the supported subset, and the first node nested deeper than it supports, by its JSON pointer, like `google.rpc.BadRequest`; it never contains a value."
                   }
                 },
                 "required": [
@@ -23630,12 +23630,13 @@
             "type": "string",
             "description": "The kind of violation, stable for clients to branch on.",
             "examples": [
-              "image-unresolvable"
+              "image-unresolvable",
+              "invalid-values-schema"
             ]
           },
           "subject": {
             "type": "string",
-            "description": "What failed it, for `image-unresolvable` the image reference.",
+            "description": "What failed it: for `image-unresolvable` the image reference, for `invalid-values-schema` the JSON pointer into the values schema.",
             "examples": [
               "pkg.akua.dev/ws_xxx/images/ghcr-acme/web:1.2.3"
             ]
@@ -29669,6 +29670,14 @@
           }
         ]
       },
+      "QuotaContainerName": {
+        "type": "string",
+        "pattern": "^(users\\/[^\\s/]{1,64}|paymentInstruments\\/[A-Za-z0-9]{1,64}|workspaces\\/ws_[A-Za-z0-9]+|regions\\/reg_[A-Za-z0-9]+)$",
+        "title": "QuotaContainerName",
+        "examples": [
+          "workspaces/ws_j572abc"
+        ]
+      },
       "Cluster": {
         "type": "object",
         "properties": {
@@ -30658,14 +30667,6 @@
           "release_reason"
         ],
         "additionalProperties": false
-      },
-      "QuotaContainerName": {
-        "type": "string",
-        "pattern": "^(users\\/[^\\s/]{1,64}|paymentInstruments\\/[A-Za-z0-9]{1,64}|workspaces\\/ws_[A-Za-z0-9]+|regions\\/reg_[A-Za-z0-9]+)$",
-        "title": "QuotaContainerName",
-        "examples": [
-          "workspaces/ws_j572abc"
-        ]
       },
       "ReleaseAdmissionRequest": {
         "type": "object",

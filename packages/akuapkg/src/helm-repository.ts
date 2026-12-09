@@ -13,7 +13,7 @@ import { cacheRoot, readBounded, sha256, unpackInto } from "./downloads"
  * previous release's cache (`<cache>/helm/<hex>/<chart>/`).
  */
 
-export class HelmRepositoryFailed extends Schema.TaggedError<HelmRepositoryFailed>()("HelmRepositoryFailed", {
+export class HelmRepositoryFailed extends Schema.TaggedError<HelmRepositoryFailed, { readonly brand: unique symbol }>()("HelmRepositoryFailed", {
   cause: Schema.optionalKey(Schema.Defect()),
   message: Schema.String,
   /** Refused because `--offline` forbids the network, not because a fetch failed. */

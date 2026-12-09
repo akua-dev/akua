@@ -8,7 +8,7 @@ import { sha256 } from "./downloads"
  * key. Offline; no Fulcio or Rekor.
  */
 
-export class CosignInvalid extends Schema.TaggedError<CosignInvalid>()("CosignInvalid", {
+export class CosignInvalid extends Schema.TaggedError<CosignInvalid, { readonly brand: unique symbol }>()("CosignInvalid", {
   cause: Schema.optionalKey(Schema.Defect()),
   message: Schema.String
 }) {}
@@ -181,20 +181,24 @@ const PRF_HASH: Record<string, string> = {
 }
 const AES_BITS: Record<string, number> = { [OID.aes128Cbc]: 128, [OID.aes192Cbc]: 192, [OID.aes256Cbc]: 256 }
 
+const invalidKey = (detail: string) =>
+  new CosignInvalid({ message: `private key is not a valid PEM-encoded P-256 ECDSA key: ${detail}` })
+const failureDetail = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
+
 /**
  * Decrypt a PKCS#8 `EncryptedPrivateKeyInfo` (RFC 5958) protected with
  * PBES2: PBKDF2 (HMAC-SHA-1/256/384/512) and AES-CBC, what OpenSSL writes.
  */
-const decryptPkcs8 = (der: Uint8Array, passphrase: string): Promise<Uint8Array> => {
+const decryptPkcs8 = Effect.fnUntraced(function*(der: Uint8Array, passphrase: string) {
   const [algorithm, encrypted] = children(tlv(der, 0).contents)
   const [scheme, params] = children(algorithm?.contents ?? new Uint8Array())
   if (scheme === undefined || hex(scheme.contents) !== OID.pbes2 || params === undefined) {
-    return Promise.reject(new Error("only PBES2 (PBKDF2 + AES-CBC) encrypted keys are supported"))
+    return yield* invalidKey("decrypt: only PBES2 (PBKDF2 + AES-CBC) encrypted keys are supported")
   }
   const [kdf, cipher] = children(params.contents)
   const [kdfOid, kdfParams] = children(kdf?.contents ?? new Uint8Array())
   if (kdfOid === undefined || hex(kdfOid.contents) !== OID.pbkdf2 || kdfParams === undefined) {
-    return Promise.reject(new Error("only PBKDF2 key derivation is supported"))
+    return yield* invalidKey("decrypt: only PBKDF2 key derivation is supported")
   }
   const [salt, iterations, ...optional] = children(kdfParams.contents)
   const prf = optional.find((child) => child.tag === 0x30)
@@ -203,24 +207,28 @@ const decryptPkcs8 = (der: Uint8Array, passphrase: string): Promise<Uint8Array> 
   const [cipherOid, iv] = children(cipher?.contents ?? new Uint8Array())
   const bits = AES_BITS[hex(cipherOid?.contents ?? new Uint8Array())]
   if (salt === undefined || iterations === undefined || hash === undefined || bits === undefined || iv === undefined) {
-    return Promise.reject(new Error("unsupported PBES2 parameters"))
+    return yield* invalidKey("decrypt: unsupported PBES2 parameters")
   }
   const rounds = Array.from(iterations.contents).reduce((total, byte) => total * 256 + byte, 0)
-  return crypto.subtle.importKey("raw", encoder.encode(passphrase), "PBKDF2", false, ["deriveKey"])
-    .then((base) =>
-      crypto.subtle.deriveKey(
-        { name: "PBKDF2", salt: new Uint8Array(salt.contents), iterations: rounds, hash },
-        base,
-        { name: "AES-CBC", length: bits },
-        false,
-        ["decrypt"]
-      )
+  const webCrypto = <A>(run: () => Promise<A>) =>
+    Effect.tryPromise({ try: run, catch: (cause) => invalidKey(`decrypt: ${failureDetail(cause)}`) })
+  const base = yield* webCrypto(() =>
+    crypto.subtle.importKey("raw", encoder.encode(passphrase), "PBKDF2", false, ["deriveKey"])
+  )
+  const key = yield* webCrypto(() =>
+    crypto.subtle.deriveKey(
+      { name: "PBKDF2", salt: new Uint8Array(salt.contents), iterations: rounds, hash },
+      base,
+      { name: "AES-CBC", length: bits },
+      false,
+      ["decrypt"]
     )
-    .then((key) =>
-      crypto.subtle.decrypt({ name: "AES-CBC", iv: new Uint8Array(iv.contents) }, key, new Uint8Array(encrypted?.contents ?? []))
-    )
-    .then((plain) => new Uint8Array(plain))
-}
+  )
+  const plain = yield* webCrypto(() =>
+    crypto.subtle.decrypt({ name: "AES-CBC", iv: new Uint8Array(iv.contents) }, key, new Uint8Array(encrypted?.contents ?? []))
+  )
+  return new Uint8Array(plain)
+})
 
 const pemBlock = (pem: string, label: string) => {
   const match = new RegExp(`-----BEGIN ${label}-----([\\s\\S]*?)-----END ${label}-----`).exec(pem)
@@ -229,27 +237,22 @@ const pemBlock = (pem: string, label: string) => {
 
 /** A PKCS#8 P-256 private key (plain, or encrypted with `passphrase`) as a WebCrypto signing key. */
 const signingKey = Effect.fnUntraced(function*(privateKeyPem: string, passphrase: Option.Option<string>) {
-  const bad = (detail: string) =>
-    new CosignInvalid({ message: `private key is not a valid PEM-encoded P-256 ECDSA key: ${detail}` })
   const encrypted = pemBlock(privateKeyPem, "ENCRYPTED PRIVATE KEY")
   let pkcs8: Uint8Array
   if (encrypted !== undefined) {
     if (Option.isNone(passphrase)) {
-      return yield* bad("private key is encrypted; set `$AKUA_COSIGN_PASSPHRASE` or an equivalent and re-run")
+      return yield* invalidKey("private key is encrypted; set `$AKUA_COSIGN_PASSPHRASE` or an equivalent and re-run")
     }
-    pkcs8 = yield* Effect.tryPromise({
-      try: () => decryptPkcs8(encrypted, passphrase.value),
-      catch: (cause) => bad(`decrypt: ${cause instanceof Error ? cause.message : String(cause)}`)
-    })
+    pkcs8 = yield* decryptPkcs8(encrypted, passphrase.value)
   } else {
     const plain = pemBlock(privateKeyPem, "PRIVATE KEY")
-    if (plain === undefined) return yield* bad("no PKCS#8 `PRIVATE KEY` PEM block")
+    if (plain === undefined) return yield* invalidKey("no PKCS#8 `PRIVATE KEY` PEM block")
     pkcs8 = plain
   }
   return yield* Effect.tryPromise({
     try: () =>
       crypto.subtle.importKey("pkcs8", new Uint8Array(pkcs8), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]),
-    catch: (cause) => bad(cause instanceof Error ? cause.message : String(cause))
+    catch: (cause) => invalidKey(failureDetail(cause))
   })
 })
 
@@ -296,7 +299,7 @@ const DsseEnvelope = Schema.Struct({
 /** The payload of a DSSE envelope any of whose signatures verifies against `publicKeyPem`. */
 export const verifyDsse = Effect.fn("verifyDsse")(function*(publicKeyPem: string, envelopeBytes: Uint8Array) {
   const invalid = (message: string) => new CosignInvalid({ message })
-  const envelope = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(DsseEnvelope))(
+  const envelope = yield* Schema.decodeEffect(Schema.fromJsonString(DsseEnvelope))(
     new TextDecoder().decode(envelopeBytes)
   ).pipe(Effect.mapError((error) => invalid(`payload isn't the cosign simple-signing shape: ${error.message}`)))
   const payload = yield* Effect.try({

@@ -5,24 +5,30 @@
  * through it. Only what isomorphic-git calls is implemented.
  */
 
-type Node =
-  | { readonly kind: "file"; data: Uint8Array; mode: number }
-  | { readonly kind: "dir"; readonly entries: Map<string, Node> }
+import { Effect, Schema } from "effect"
 
-class FsError extends Error {
-  constructor(readonly code: "ENOENT" | "EEXIST" | "ENOTDIR" | "EISDIR" | "ENOTEMPTY", path: string) {
-    super(`${code}: ${path}`)
-  }
-}
+type FileNode = { readonly kind: "file"; data: Uint8Array; mode: number }
+type DirNode = { readonly kind: "dir"; readonly entries: Map<string, Node> }
+type Node = FileNode | DirNode
+
+/** A filesystem failure carrying the Node.js `code` isomorphic-git branches on. */
+class FsError extends Schema.TaggedError<FsError, { readonly brand: unique symbol }>()("FsError", {
+  code: Schema.Literals(["ENOENT", "EEXIST", "ENOTDIR", "EISDIR", "ENOTEMPTY"]),
+  path: Schema.String,
+  message: Schema.String
+}) {}
+
+const fsError = (code: FsError["code"], path: string) =>
+  new FsError({ code, path: String(path), message: `${code}: ${path}` })
 
 const parts = (path: string) => String(path).split("/").filter((part) => part !== "" && part !== ".")
 
 /**
  * Every method answers with a promise and never throws: isomorphic-git
  * recognizes a promise filesystem by calling `readFile()` with no
- * arguments and checking for a promise.
+ * arguments and checking for a promise. A failure rejects with its `FsError`.
  */
-const later = <A>(run: () => A): Promise<A> => Promise.resolve().then(run)
+const later = <A>(effect: () => Effect.Effect<A, FsError>): Promise<A> => Effect.runPromise(Effect.suspend(effect))
 
 const stats = (node: Node, ino: number) => ({
   type: node.kind === "dir" ? "dir" : "file",
@@ -51,69 +57,78 @@ export class MemoryFs {
     return node
   }
 
-  private parent(path: string) {
+  private existing(path: string): Effect.Effect<Node, FsError> {
+    const node = this.lookup(path)
+    return node === undefined ? Effect.fail(fsError("ENOENT", path)) : Effect.succeed(node)
+  }
+
+  private file(path: string): Effect.Effect<FileNode, FsError> {
+    return this.existing(path).pipe(
+      Effect.filterOrFail((node): node is FileNode => node.kind === "file", () => fsError("EISDIR", path))
+    )
+  }
+
+  private directory(path: string): Effect.Effect<DirNode, FsError> {
+    return this.existing(path).pipe(
+      Effect.filterOrFail((node): node is DirNode => node.kind === "dir", () => fsError("ENOTDIR", path))
+    )
+  }
+
+  private parent(path: string): Effect.Effect<{ readonly name: string; readonly entries: Map<string, Node> }, FsError> {
     const all = parts(path)
     const name = all.at(-1)
     const parent = this.lookup(all.slice(0, -1).join("/"))
-    if (name === undefined || parent === undefined) throw new FsError("ENOENT", path)
-    if (parent.kind !== "dir") throw new FsError("ENOTDIR", path)
-    return { name, entries: parent.entries }
+    if (name === undefined || parent === undefined) return Effect.fail(fsError("ENOENT", path))
+    if (parent.kind !== "dir") return Effect.fail(fsError("ENOTDIR", path))
+    return Effect.succeed({ name, entries: parent.entries })
   }
 
   readonly promises = {
     readFile: (path: string, options?: string | { readonly encoding?: string }) =>
-      later((): Uint8Array | string => {
-        const node = this.lookup(path)
-        if (node === undefined) throw new FsError("ENOENT", path)
-        if (node.kind === "dir") throw new FsError("EISDIR", path)
-        const encoding = typeof options === "string" ? options : options?.encoding
-        return encoding === undefined ? Buffer.from(node.data) : new TextDecoder().decode(node.data)
-      }),
+      later(() =>
+        Effect.map(this.file(path), (node): Uint8Array | string => {
+          const encoding = typeof options === "string" ? options : options?.encoding
+          return encoding === undefined ? Buffer.from(node.data) : new TextDecoder().decode(node.data)
+        })
+      ),
     writeFile: (path: string, data: Uint8Array | string, options?: { readonly mode?: number }) =>
-      later(() => {
-        const { entries, name } = this.parent(path)
-        const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data)
-        entries.set(name, { kind: "file", data: bytes, mode: options?.mode ?? 0o100644 })
-      }),
+      later(() =>
+        Effect.map(this.parent(path), ({ entries, name }) => {
+          const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data)
+          entries.set(name, { kind: "file", data: bytes, mode: options?.mode ?? 0o100644 })
+        })
+      ),
     unlink: (path: string) =>
-      later(() => {
-        const node = this.lookup(path)
-        if (node === undefined) throw new FsError("ENOENT", path)
-        if (node.kind === "dir") throw new FsError("EISDIR", path)
-        const { entries, name } = this.parent(path)
-        entries.delete(name)
-      }),
-    readdir: (path: string) =>
-      later(() => {
-        const node = this.lookup(path)
-        if (node === undefined) throw new FsError("ENOENT", path)
-        if (node.kind !== "dir") throw new FsError("ENOTDIR", path)
-        return Array.from(node.entries.keys())
-      }),
+      later(() =>
+        this.file(path).pipe(
+          Effect.andThen(this.parent(path)),
+          Effect.map(({ entries, name }) => {
+            entries.delete(name)
+          })
+        )
+      ),
+    readdir: (path: string) => later(() => Effect.map(this.directory(path), (node) => Array.from(node.entries.keys()))),
     mkdir: (path: string) =>
-      later(() => {
-        if (this.lookup(path) !== undefined) throw new FsError("EEXIST", path)
-        const { entries, name } = this.parent(path)
-        entries.set(name, { kind: "dir", entries: new Map() })
-      }),
+      later(() =>
+        this.lookup(path) === undefined
+          ? Effect.map(this.parent(path), ({ entries, name }) => {
+            entries.set(name, { kind: "dir", entries: new Map() })
+          })
+          : Effect.fail(fsError("EEXIST", path))
+      ),
     rmdir: (path: string) =>
-      later(() => {
-        const node = this.lookup(path)
-        if (node === undefined) throw new FsError("ENOENT", path)
-        if (node.kind !== "dir") throw new FsError("ENOTDIR", path)
-        if (node.entries.size > 0) throw new FsError("ENOTEMPTY", path)
-        const { entries, name } = this.parent(path)
-        entries.delete(name)
-      }),
-    stat: (path: string) =>
-      later(() => {
-        const node = this.lookup(path)
-        if (node === undefined) throw new FsError("ENOENT", path)
-        return stats(node, parts(path).length)
-      }),
+      later(() =>
+        this.directory(path).pipe(
+          Effect.flatMap((node) => node.entries.size > 0 ? Effect.fail(fsError("ENOTEMPTY", path)) : this.parent(path)),
+          Effect.map(({ entries, name }) => {
+            entries.delete(name)
+          })
+        )
+      ),
+    stat: (path: string) => later(() => Effect.map(this.existing(path), (node) => stats(node, parts(path).length))),
     lstat: (path: string) => this.promises.stat(path),
-    readlink: (path: string) => later((): string => { throw new FsError("ENOENT", path) }),
-    symlink: (_target: string, path: string) => later((): void => { throw new FsError("ENOENT", path) }),
-    chmod: () => later(() => undefined)
+    readlink: (path: string) => later(() => Effect.fail(fsError("ENOENT", path))),
+    symlink: (_target: string, path: string) => later(() => Effect.fail(fsError("ENOENT", path))),
+    chmod: () => later(() => Effect.void)
   }
 }

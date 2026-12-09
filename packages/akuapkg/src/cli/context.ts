@@ -1,5 +1,25 @@
-import { Effect, Stdio, Stream } from "effect"
-import type { FetchServices, RenderServices } from "../cli"
+import { Effect, type FileSystem, type Layer, type Path, type PlatformError, Stdio, Stream } from "effect"
+import type { Digest } from "effect/crypto"
+import type { WasmLoadError } from "../errors"
+import type { GitRemote } from "../git"
+import type { HelmRepository } from "../helm-repository"
+import type { OciRegistry } from "../oci"
+import type { UrlSource } from "../url-source"
+import type { RenderWorker } from "../worker"
+
+/** The dependency fetchers (OCI registries, Helm repositories, git remotes, URLs): no sandbox, no addon. */
+export type FetchServices = Layer.Layer<
+  GitRemote | HelmRepository | OciRegistry | UrlSource,
+  never,
+  FileSystem.FileSystem | Path.Path
+>
+
+/** Everything a verb that runs KCL needs: the worker in the Wasmtime sandbox, with its engines and fetchers. */
+export type RenderServices = Layer.Layer<
+  RenderWorker,
+  PlatformError.PlatformError | WasmLoadError,
+  Digest.Digest | FileSystem.FileSystem | Path.Path
+>
 
 /** What every verb is built with. */
 export interface VerbContext {

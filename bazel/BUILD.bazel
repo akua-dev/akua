@@ -376,28 +376,32 @@ pkg_zip(
     out = "archive_parts/akuapkg-v{}-x86_64-pc-windows-msvc.zip".format(PACKAGE_SOURCE_VERSION),
 )
 
+_SOURCE_BUILD_IDENTITY = json.encode({
+    "version": PACKAGE_SOURCE_VERSION,
+    "source": {"sha": "PLATFORM_SOURCE_SHA"},
+    "assets": [{
+        "target": triple,
+        "file": "akuapkg-v{}-{}.{}".format(
+            PACKAGE_SOURCE_VERSION,
+            triple,
+            "zip" if "windows" in triple else "tar.gz",
+        ),
+    } for _, triple, _, _, _ in _TARGETS],
+})
+
 expand_template(
     name = "source_build_identity",
     out = "archive_parts/source-build-identity.json",
     stamp_substitutions = {"PLATFORM_SOURCE_SHA": "{{STABLE_SOURCE_SHA}}"},
     substitutions = {"PLATFORM_SOURCE_SHA": "0" * 40},
-    template = [json.encode({
-        "version": PACKAGE_SOURCE_VERSION,
-        "source": {"sha": "PLATFORM_SOURCE_SHA"},
-        "assets": [{
-            "target": triple,
-            "file": "akuapkg-v{}-{}.{}".format(
-                PACKAGE_SOURCE_VERSION,
-                triple,
-                "zip" if "windows" in triple else "tar.gz",
-            ),
-        } for _, triple, _, _, _ in _TARGETS],
-    })],
+    template = [_SOURCE_BUILD_IDENTITY],
 )
+
+_PACKAGE_ARCHIVES = [":release_archive_" + name for name, _, _, _, _ in _TARGETS]
 
 copy_to_directory(
     name = "release_archives",
-    srcs = [":release_archive_" + name for name, _, _, _, _ in _TARGETS] + [":source_build_identity"],
+    srcs = _PACKAGE_ARCHIVES + [":source_build_identity"],
     out = "release",
     root_paths = ["bazel/archive_parts"],
     visibility = ["//visibility:public"],
@@ -446,6 +450,37 @@ cli_release_archive(
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
+
+filegroup(
+    name = "cli_release_test_archive",
+    testonly = True,
+    srcs = [":cli_release_archive"],
+    output_group = "unstamped",
+    visibility = ["//visibility:public"],
+)
+
+# The verification fixture supplies its own provenance. Use the same binary
+# archives and identity format without making the fixture depend on HEAD.
+expand_template(
+    name = "test_source_build_identity",
+    testonly = True,
+    out = "test_identity/source-build-identity.json",
+    stamp = 0,
+    substitutions = {"PLATFORM_SOURCE_SHA": "0" * 40},
+    template = [_SOURCE_BUILD_IDENTITY],
+)
+
+copy_to_directory(
+    name = "test_release_archives",
+    testonly = True,
+    srcs = _PACKAGE_ARCHIVES + [":test_source_build_identity"],
+    out = "test_release",
+    root_paths = [
+        "bazel/archive_parts",
+        "bazel/test_identity",
+    ],
+    visibility = ["//visibility:public"],
+)
 
 bun_test(
     name = "release_version_test",

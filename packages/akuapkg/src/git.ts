@@ -14,7 +14,7 @@ import { MemoryFs } from "./memory-fs"
  * `git:<commit>`.
  */
 
-export class GitFetchFailed extends Schema.TaggedError<GitFetchFailed>()("GitFetchFailed", {
+export class GitFetchFailed extends Schema.TaggedError<GitFetchFailed, { readonly brand: unique symbol }>()("GitFetchFailed", {
   cause: Schema.optionalKey(Schema.Defect()),
   message: Schema.String,
   /** Refused because `--offline` forbids the network, not because a fetch failed. */

@@ -32,7 +32,7 @@ const LockedPackage = Schema.Struct({
 export type LockedPackage = typeof LockedPackage.Type
 
 const Lock = Schema.Struct({
-  version: Schema.Number,
+  version: Schema.Finite,
   package: Schema.optionalKey(Schema.Array(LockedPackage))
 })
 export type Lock = typeof Lock.Type
