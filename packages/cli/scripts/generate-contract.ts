@@ -286,7 +286,7 @@ function requestBody(
 	return Effect.succeed({ body: { required, schema: cleanSchema(json) } });
 }
 
-/** How the CLI reads the success response: an SSE stream, NDJSON lines, raw bytes, or JSON. */
+/** How the CLI reads the success response: an SSE stream, NDJSON lines, raw bytes (or an image), or JSON. */
 function successResponse(
 	id: string,
 	operation: Operation
@@ -300,7 +300,8 @@ function successResponse(
 				const failureEvent = media['x-effect-stream']?.failureEvent;
 				if (mediaType === 'text/event-stream' && failureEvent !== undefined) {
 					success = { stream: { failureEvent } };
-				} else if (mediaType === OCTET_STREAM) {
+				} else if (mediaType === OCTET_STREAM || mediaType.startsWith('image/')) {
+					// An image is bytes to the CLI: it saves them as a download.
 					success = { download: true };
 				} else if (mediaType === 'application/x-ndjson') {
 					success = { lines: true };

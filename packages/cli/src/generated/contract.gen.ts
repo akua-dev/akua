@@ -29,6 +29,10 @@ export const contract: ApiContract = {
 			"title": "Installs"
 		},
 		{
+			"name": "listings",
+			"title": "Listings"
+		},
+		{
 			"name": "machine-bootstrap",
 			"title": "Machine bootstrap"
 		},
@@ -376,6 +380,16 @@ export const contract: ApiContract = {
 				"description": "Invitation ID, `orgi_<id>`."
 			}
 		},
+		"path:listing_id": {
+			"name": "listing_id",
+			"in": "path",
+			"required": true,
+			"schema": {
+				"type": "string",
+				"minLength": 1,
+				"maxLength": 128
+			}
+		},
 		"path:name": {
 			"name": "name",
 			"in": "path",
@@ -456,6 +470,25 @@ export const contract: ApiContract = {
 				"minLength": 2,
 				"maxLength": 53,
 				"description": "The customer Workspace that holds the grant."
+			}
+		},
+		"query:business_area": {
+			"name": "business_area",
+			"in": "query",
+			"required": false,
+			"schema": {
+				"$ref": "#/$defs/BusinessArea"
+			}
+		},
+		"query:category": {
+			"name": "category",
+			"in": "query",
+			"required": false,
+			"schema": {
+				"type": "string",
+				"minLength": 1,
+				"maxLength": 64,
+				"description": "A category id from `GET /listing_categories`."
 			}
 		},
 		"query:create_parents": {
@@ -543,6 +576,15 @@ export const contract: ApiContract = {
 				"type": "boolean",
 				"description": "Delete remaining Installs and app Placements before completing Cluster deletion.",
 				"default": false
+			}
+		},
+		"query:installable": {
+			"name": "installable",
+			"in": "query",
+			"required": false,
+			"schema": {
+				"type": "boolean",
+				"description": "Only listings with (or without) verified installability."
 			}
 		},
 		"query:limit": {
@@ -658,6 +700,28 @@ export const contract: ApiContract = {
 				"type": "string",
 				"minLength": 1,
 				"maxLength": 55
+			}
+		},
+		"query:publisher": {
+			"name": "publisher",
+			"in": "query",
+			"required": false,
+			"schema": {
+				"type": "string",
+				"minLength": 1,
+				"maxLength": 128,
+				"description": "A publisher id, as a listing's `publisher.id` names it."
+			}
+		},
+		"query:q": {
+			"name": "q",
+			"in": "query",
+			"required": false,
+			"schema": {
+				"type": "string",
+				"minLength": 1,
+				"maxLength": 200,
+				"description": "Free text matched against names, publishers and tags."
 			}
 		},
 		"query:short_hash": {
@@ -1350,6 +1414,40 @@ export const contract: ApiContract = {
 					"$ref": "#/$defs/UpdateInstallBody"
 				}
 			}
+		},
+		{
+			"id": "listings.get",
+			"method": "GET",
+			"path": "/listings/{listing_id}",
+			"summary": "Get a software listing",
+			"auth": false,
+			"parameters": [
+				"path:listing_id"
+			]
+		},
+		{
+			"id": "listings.list",
+			"method": "GET",
+			"path": "/listings",
+			"summary": "List software listings",
+			"auth": false,
+			"parameters": [
+				"query:q",
+				"query:category",
+				"query:publisher",
+				"query:installable",
+				"query:business_area",
+				"query:limit",
+				"query:cursor:4"
+			]
+		},
+		{
+			"id": "listings.listCategories",
+			"method": "GET",
+			"path": "/listing_categories",
+			"summary": "List listing categories",
+			"auth": false,
+			"parameters": []
 		},
 		{
 			"id": "machineBootstrap.reportBootstrap",
@@ -3116,6 +3214,17 @@ export const contract: ApiContract = {
 				"title"
 			],
 			"additionalProperties": false
+		},
+		"BusinessArea": {
+			"type": "string",
+			"enum": [
+				"website",
+				"shop",
+				"customers",
+				"automation",
+				"files",
+				"photos"
+			]
 		},
 		"CloseBillingAccountRequest": {
 			"type": "object",

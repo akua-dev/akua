@@ -4215,6 +4215,16 @@
               }
             }
           },
+          "404": {
+            "description": "The resource was not found in this workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiNotFound"
+                }
+              }
+            }
+          },
           "409": {
             "description": "The request conflicts with existing resource state or immutable intent. | The idempotency key was already used for a different request.",
             "content": {
@@ -4263,7 +4273,7 @@
             }
           }
         },
-        "description": "Creates a workspace in the named Organization; you must be an owner or admin of it and become the workspace owner. An Idempotency-Key is scoped to that user. Reusing it with the same request returns the existing Workspace in its current state; a different request returns 409/7015. Keys do not expire; replay remains available until the Workspace is permanently deleted.",
+        "description": "Creates a workspace in the named Organization; you must be an owner or admin of it and become the workspace owner. An Idempotency-Key is scoped to that user. Reusing it with the same request returns the existing Workspace in its current state, or 404 like a get once the Workspace was deleted; a different request returns 409/7015. Keys do not expire.",
         "summary": "Create workspace",
         "requestBody": {
           "content": {
@@ -8419,6 +8429,219 @@
           },
           "required": true
         },
+        "x-platform-visibility": "PUBLIC"
+      }
+    },
+    "/listings": {
+      "get": {
+        "tags": [
+          "Listings"
+        ],
+        "operationId": "listings.list",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Free text matched against names, publishers and tags."
+            },
+            "required": false
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "A category id from `GET /listing_categories`."
+            },
+            "required": false
+          },
+          {
+            "name": "publisher",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "A publisher id, as a listing's `publisher.id` names it."
+            },
+            "required": false
+          },
+          {
+            "name": "installable",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "description": "Only listings with (or without) verified installability."
+            },
+            "required": false
+          },
+          {
+            "name": "business_area",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/BusinessArea"
+            },
+            "required": false
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "description": "Items per page (1-100, default 50)",
+              "default": 50,
+              "examples": [
+                50
+              ],
+              "minimum": 1,
+              "maximum": 100
+            },
+            "required": false
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "description": "Pagination cursor from a previous response's `next_cursor`."
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "A page of software listings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoftwareListingList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiBadRequest"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiServiceUnavailable"
+                }
+              }
+            }
+          }
+        },
+        "description": "The apps Akua lists from upstream sources (Helm charts on Artifact Hub, official container images), strongest standing first. Anonymous; filter with the query parameters and page with `cursor`.",
+        "summary": "List software listings",
+        "x-platform-visibility": "PUBLIC"
+      }
+    },
+    "/listings/{listing_id}": {
+      "get": {
+        "tags": [
+          "Listings"
+        ],
+        "operationId": "listings.get",
+        "parameters": [
+          {
+            "name": "listing_id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The software listing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoftwareListing"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource was not found in this workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiNotFound"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiServiceUnavailable"
+                }
+              }
+            }
+          }
+        },
+        "description": "One software listing by its id.",
+        "summary": "Get a software listing",
+        "x-platform-visibility": "PUBLIC"
+      }
+    },
+    "/listing_categories": {
+      "get": {
+        "tags": [
+          "Listings"
+        ],
+        "operationId": "listings.listCategories",
+        "parameters": [],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The software categories",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingCategoryList"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiServiceUnavailable"
+                }
+              }
+            }
+          }
+        },
+        "description": "The categories software listings are filed under.",
+        "summary": "List listing categories",
         "x-platform-visibility": "PUBLIC"
       }
     },
@@ -30911,6 +31134,725 @@
         ],
         "additionalProperties": false
       },
+      "ListingCategoryList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListingCategory"
+            }
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "ListingCategory": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "additionalProperties": false
+      },
+      "SoftwareListing": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "software"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tagline": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "publisher": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "category": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tint": {
+            "$ref": "#/components/schemas/ListingTint"
+          },
+          "hosting": {
+            "type": "string",
+            "enum": [
+              "self_run",
+              "seller_hosted"
+            ]
+          },
+          "price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "regions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "use_cases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "gallery": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "caption": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "caption"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "where_it_runs": {
+            "$ref": "#/components/schemas/WhereItRuns"
+          },
+          "information": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                },
+                "url": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "label",
+                "value",
+                "url"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "infrastructure_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stats": {
+            "type": "object",
+            "properties": {
+              "installs_last_month": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "pulls": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "likes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "stars": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "trend": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "standing": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "installs_last_month",
+              "pulls",
+              "likes",
+              "stars",
+              "trend",
+              "standing"
+            ],
+            "additionalProperties": false
+          },
+          "badges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListingBadge"
+            }
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "url": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "install": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ListingInstall"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "business_areas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BusinessArea"
+            }
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "verified_installable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerifiedInstallable"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "tagline",
+          "description",
+          "publisher",
+          "category",
+          "icon_url",
+          "tint",
+          "hosting",
+          "price",
+          "regions",
+          "versions",
+          "use_cases",
+          "gallery",
+          "related",
+          "where_it_runs",
+          "information",
+          "infrastructure_from",
+          "tags",
+          "stats",
+          "badges",
+          "source",
+          "updated_at",
+          "license",
+          "install",
+          "business_areas",
+          "verified"
+        ],
+        "additionalProperties": false
+      },
+      "VerifiedInstallable": {
+        "type": "object",
+        "properties": {
+          "evidence_path": {
+            "type": "string",
+            "pattern": "^internal\\/superpowers\\/evidence\\/2026-10-apps\\/[a-z0-9-]+\\.md$"
+          },
+          "qualified_at": {
+            "type": "string",
+            "minLength": 1
+          },
+          "release": {
+            "type": "string",
+            "minLength": 1
+          },
+          "chart_digest": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "profile_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "profile_digest": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "business_areas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BusinessArea"
+            }
+          }
+        },
+        "required": [
+          "evidence_path",
+          "qualified_at",
+          "release",
+          "chart_digest",
+          "profile_id",
+          "profile_digest",
+          "business_areas"
+        ],
+        "additionalProperties": false
+      },
+      "BusinessArea": {
+        "type": "string",
+        "enum": [
+          "website",
+          "shop",
+          "customers",
+          "automation",
+          "files",
+          "photos"
+        ]
+      },
+      "ListingInstall": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "helm_oci"
+            ]
+          },
+          "chart_ref": {
+            "type": "string"
+          },
+          "chart": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "configuration": {
+            "type": "object",
+            "properties": {
+              "package_id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "package_id",
+              "version"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "kind",
+          "chart_ref",
+          "chart",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "ListingBadge": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ListingBadgeKind"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "additionalProperties": false
+      },
+      "ListingBadgeKind": {
+        "type": "string",
+        "enum": [
+          "akua_verified",
+          "akua_managed",
+          "official",
+          "verified_seller",
+          "open_source"
+        ]
+      },
+      "CatalogMoney": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "eur",
+              "usd"
+            ]
+          }
+        },
+        "required": [
+          "amount",
+          "currency"
+        ],
+        "additionalProperties": false
+      },
+      "WhereItRuns": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "self_run"
+                ]
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PlacementOption"
+                }
+              },
+              "trial": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "days": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "from": {
+                        "$ref": "#/components/schemas/CatalogMoney"
+                      }
+                    },
+                    "required": [
+                      "days",
+                      "from"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "options",
+              "trial"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "seller_hosted"
+                ]
+              },
+              "seller_name": {
+                "type": "string"
+              },
+              "price": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CatalogMoney"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "what_you_get": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "isolation_add_on": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CatalogMoney"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "seller_name",
+              "price",
+              "what_you_get",
+              "isolation_add_on"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PlacementOption": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "price": {
+            "$ref": "#/components/schemas/CatalogMoney"
+          },
+          "sponsored": {
+            "type": "boolean"
+          },
+          "fit_reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "region",
+          "price",
+          "sponsored",
+          "fit_reasons"
+        ],
+        "additionalProperties": false
+      },
+      "ListingTint": {
+        "type": "object",
+        "properties": {
+          "bg": {
+            "type": "string"
+          },
+          "fg": {
+            "type": "string"
+          },
+          "accent": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bg",
+          "fg",
+          "accent"
+        ],
+        "additionalProperties": false
+      },
+      "SoftwareListingList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SoftwareListing"
+            }
+          },
+          "has_more": {
+            "type": "boolean",
+            "description": "True if more items exist after this page."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opaque cursor for the next page, or null if no more pages."
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
       "ResolvedImage": {
         "type": "object",
         "properties": {
@@ -34875,6 +35817,9 @@
     {
       "name": "Registry",
       "description": "Connect image registry Upstreams and resolve private images. Guide: https://docs.akua.dev/private-images"
+    },
+    {
+      "name": "Listings"
     },
     {
       "name": "Quota adjustments"

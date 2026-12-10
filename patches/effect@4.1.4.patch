@@ -781,3 +781,38 @@ index 332b14f1f40ab373e7a88f07cd26f5ce14f1f9ad..8d4d9431e7d038aa21316d2fa2d33090
        case "Boolean":
          return makeCode("Schema.Boolean", "boolean")
        case "BigInt":
+diff --git a/src/workflow/WorkflowEngine.ts b/src/workflow/WorkflowEngine.ts
+--- a/src/workflow/WorkflowEngine.ts
++++ b/src/workflow/WorkflowEngine.ts
+@@ -817,14 +817,14 @@
+       state.instance = instance
+       state.fiber = yield* state.execute(state.payload, state.instance.executionId).pipe(
+         Effect.onExit((exit) => {
+-          // Safe interrupts take effect only when the run would suspend;
++          // Safe interrupts take effect only when the run would suspend or fail;
+           // unsafe interrupts must also survive a replay that completes normally.
+           if (
+             !state.interrupted ||
+             (!state.interruptedUnsafe &&
+               !instance.suspended &&
+               !instance.abandoned &&
+-              !(Context.get(instance.workflow.annotations, Workflow.SuspendOnFailure) && Exit.isFailure(exit)))
++              !Exit.isFailure(exit))
+           ) {
+             return Effect.void
+           }
+diff --git a/dist/workflow/WorkflowEngine.js b/dist/workflow/WorkflowEngine.js
+--- a/dist/workflow/WorkflowEngine.js
++++ b/dist/workflow/WorkflowEngine.js
+@@ -308,9 +308,9 @@
+     });
+     state.instance = instance;
+     state.fiber = yield* state.execute(state.payload, state.instance.executionId).pipe(Effect.onExit(exit => {
+-      // Safe interrupts take effect only when the run would suspend;
++      // Safe interrupts take effect only when the run would suspend or fail;
+       // unsafe interrupts must also survive a replay that completes normally.
+-      if (!state.interrupted || !state.interruptedUnsafe && !instance.suspended && !instance.abandoned && !(Context.get(instance.workflow.annotations, Workflow.SuspendOnFailure) && Exit.isFailure(exit))) {
++      if (!state.interrupted || !state.interruptedUnsafe && !instance.suspended && !instance.abandoned && !Exit.isFailure(exit)) {
+         return Effect.void;
+       }
+       instance.interrupted = true;

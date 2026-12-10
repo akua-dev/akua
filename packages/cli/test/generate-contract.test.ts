@@ -276,6 +276,28 @@ layer(ScriptLayer.pipe(Layer.provideMerge(BunServices.layer)))('generated API co
 		})
 	);
 
+	it.effect('saves an image success response as a download', () =>
+		Effect.gen(function* () {
+			const contract = yield* contractOf({
+				...document,
+				paths: {
+					'/icon': {
+						get: {
+							'x-platform-visibility': 'PUBLIC',
+							operationId: 'icons.get',
+							responses: {
+								'200': { description: 'OK', content: { 'image/webp': { schema: {} } } }
+							}
+						}
+					}
+				}
+			});
+			expect(contract.operations.find((operation) => operation.id === 'icons.get')).toMatchObject({
+				download: true
+			});
+		})
+	);
+
 	it.effect('fails on a success response that is neither JSON, SSE, bytes, nor NDJSON', () =>
 		Effect.gen(function* () {
 			const failure = yield* contractOf({
