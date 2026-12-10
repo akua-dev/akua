@@ -548,6 +548,15 @@ export const contract: ApiContract = {
 				"maxLength": 128
 			}
 		},
+		"query:featured": {
+			"name": "featured",
+			"in": "query",
+			"required": false,
+			"schema": {
+				"type": "boolean",
+				"description": "Only (or no) featured listings: apps, not Kubernetes plumbing, in the upper half of the apps placed by GitHub stars, with a banner or an icon that fills its frame, not deprecated at their source."
+			}
+		},
 		"query:follow": {
 			"name": "follow",
 			"in": "query",
@@ -576,6 +585,26 @@ export const contract: ApiContract = {
 				"type": "boolean",
 				"description": "Delete remaining Installs and app Placements before completing Cluster deletion.",
 				"default": false
+			}
+		},
+		"query:ids": {
+			"name": "ids",
+			"in": "query",
+			"required": true,
+			"schema": {
+				"type": "string",
+				"minLength": 1,
+				"maxLength": 6450
+			}
+		},
+		"query:ids:2": {
+			"name": "ids",
+			"in": "query",
+			"required": true,
+			"schema": {
+				"type": "string",
+				"minLength": 1,
+				"maxLength": 5160
 			}
 		},
 		"query:installable": {
@@ -617,8 +646,32 @@ export const contract: ApiContract = {
 			"required": false,
 			"schema": {
 				"type": "integer",
+				"description": "Shelves per page (1-20, default 6)",
+				"default": 6,
+				"minimum": 1,
+				"maximum": 20
+			}
+		},
+		"query:limit:4": {
+			"name": "limit",
+			"in": "query",
+			"required": false,
+			"schema": {
+				"type": "integer",
 				"minimum": 1,
 				"maximum": 100
+			}
+		},
+		"query:listing_limit": {
+			"name": "listing_limit",
+			"in": "query",
+			"required": false,
+			"schema": {
+				"type": "integer",
+				"description": "Listings on each shelf (1-50, default 12)",
+				"default": 12,
+				"minimum": 1,
+				"maximum": 50
 			}
 		},
 		"query:node_pool_id": {
@@ -657,6 +710,14 @@ export const contract: ApiContract = {
 				"minLength": 1,
 				"maxLength": 100,
 				"description": "Only sandboxes this OpenCode Server (`oc_...`) has a grant on."
+			}
+		},
+		"query:order_by": {
+			"name": "order_by",
+			"in": "query",
+			"required": false,
+			"schema": {
+				"$ref": "#/$defs/SoftwareListingOrder"
 			}
 		},
 		"query:organization": {
@@ -1244,7 +1305,7 @@ export const contract: ApiContract = {
 				"path:vault",
 				"header:akua-context",
 				"query:cursor:3",
-				"query:limit:3"
+				"query:limit:4"
 			]
 		},
 		{
@@ -1416,6 +1477,26 @@ export const contract: ApiContract = {
 			}
 		},
 		{
+			"id": "listings.batchGet",
+			"method": "GET",
+			"path": "/listings:batchGet",
+			"summary": "Get several listings",
+			"auth": false,
+			"parameters": [
+				"query:ids"
+			]
+		},
+		{
+			"id": "listings.batchGetMedia",
+			"method": "GET",
+			"path": "/listings:batchGetMedia",
+			"summary": "Get pictures for several listings",
+			"auth": false,
+			"parameters": [
+				"query:ids:2"
+			]
+		},
+		{
 			"id": "listings.get",
 			"method": "GET",
 			"path": "/listings/{listing_id}",
@@ -1437,6 +1518,8 @@ export const contract: ApiContract = {
 				"query:publisher",
 				"query:installable",
 				"query:business_area",
+				"query:featured",
+				"query:order_by",
 				"query:limit",
 				"query:cursor:4"
 			]
@@ -1448,6 +1531,28 @@ export const contract: ApiContract = {
 			"summary": "List listing categories",
 			"auth": false,
 			"parameters": []
+		},
+		{
+			"id": "listings.listMedia",
+			"method": "GET",
+			"path": "/listings/{listing_id}/media",
+			"summary": "List a listing’s pictures",
+			"auth": false,
+			"parameters": [
+				"path:listing_id"
+			]
+		},
+		{
+			"id": "listings.listShelves",
+			"method": "GET",
+			"path": "/listing_shelves",
+			"summary": "List listing shelves",
+			"auth": false,
+			"parameters": [
+				"query:listing_limit",
+				"query:limit:3",
+				"query:cursor:4"
+			]
 		},
 		{
 			"id": "machineBootstrap.reportBootstrap",
@@ -1544,7 +1649,7 @@ export const contract: ApiContract = {
 				"path:id:13",
 				"header:akua-context",
 				"query:cursor:3",
-				"query:limit:3"
+				"query:limit:4"
 			]
 		},
 		{
@@ -1589,7 +1694,7 @@ export const contract: ApiContract = {
 				"path:id:13",
 				"header:akua-context",
 				"query:cursor:3",
-				"query:limit:3",
+				"query:limit:4",
 				"query:node_pool_id:2"
 			]
 		},
@@ -2857,7 +2962,7 @@ export const contract: ApiContract = {
 				"path:vault",
 				"header:akua-context",
 				"query:cursor:3",
-				"query:limit:3"
+				"query:limit:4"
 			]
 		},
 		{
@@ -2871,7 +2976,7 @@ export const contract: ApiContract = {
 				"path:secret",
 				"header:akua-context",
 				"query:cursor:3",
-				"query:limit:3"
+				"query:limit:4"
 			]
 		},
 		{
@@ -2956,7 +3061,7 @@ export const contract: ApiContract = {
 			"parameters": [
 				"header:akua-context",
 				"query:cursor:3",
-				"query:limit:3"
+				"query:limit:4"
 			]
 		},
 		{
@@ -2969,7 +3074,7 @@ export const contract: ApiContract = {
 				"path:vault",
 				"header:akua-context",
 				"query:cursor:3",
-				"query:limit:3"
+				"query:limit:4"
 			]
 		},
 		{
@@ -5081,6 +5186,14 @@ export const contract: ApiContract = {
 				"bindings"
 			],
 			"additionalProperties": false
+		},
+		"SoftwareListingOrder": {
+			"type": "string",
+			"enum": [
+				"standing",
+				"trending"
+			],
+			"description": "`standing` (the default): strongest first. `trending`: only listings whose project's pace of GitHub stars is known (`project.stars_per_day`), fastest first."
 		},
 		"StripeCheckoutSessionId": {
 			"type": "string",

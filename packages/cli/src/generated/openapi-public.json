@@ -8490,6 +8490,23 @@
             "required": false
           },
           {
+            "name": "featured",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "description": "Only (or no) featured listings: apps, not Kubernetes plumbing, in the upper half of the apps placed by GitHub stars, with a banner or an icon that fills its frame, not deprecated at their source."
+            },
+            "required": false
+          },
+          {
+            "name": "order_by",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/SoftwareListingOrder"
+            },
+            "required": false
+          },
+          {
             "name": "limit",
             "in": "query",
             "schema": {
@@ -8607,6 +8624,261 @@
         },
         "description": "One software listing by its id.",
         "summary": "Get a software listing",
+        "x-platform-visibility": "PUBLIC"
+      }
+    },
+    "/listings/{listing_id}/media": {
+      "get": {
+        "tags": [
+          "Listings"
+        ],
+        "operationId": "listings.listMedia",
+        "parameters": [
+          {
+            "name": "listing_id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The listing’s pictures",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingMediaList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource was not found in this workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiNotFound"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiServiceUnavailable"
+                }
+              }
+            }
+          }
+        },
+        "description": "Pictures of the product (its source’s screenshots, its README’s pictures, its website’s social card), best first, each measured from its decoded bytes for how it may be shown, served by us; empty when no source has one. One page: a listing has at most eight.",
+        "summary": "List a listing’s pictures",
+        "x-platform-visibility": "PUBLIC"
+      }
+    },
+    "/listings:batchGet": {
+      "get": {
+        "tags": [
+          "Listings"
+        ],
+        "operationId": "listings.batchGet",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 6450
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The listings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingBatch"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiBadRequest"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiServiceUnavailable"
+                }
+              }
+            }
+          }
+        },
+        "description": "Up to 50 listings in one answer (comma-separated `ids`), in the order asked and each as a list shows it (no README, contents or users), for a page that names many, such as what a package is made of and what uses it; ids the catalog does not know are named in `missing`.",
+        "summary": "Get several listings",
+        "x-platform-visibility": "PUBLIC"
+      }
+    },
+    "/listings:batchGetMedia": {
+      "get": {
+        "tags": [
+          "Listings"
+        ],
+        "operationId": "listings.batchGetMedia",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 5160
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The listings’ pictures",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingMediaBatch"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiBadRequest"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiServiceUnavailable"
+                }
+              }
+            }
+          }
+        },
+        "description": "The pictures of up to 40 listings in one answer (comma-separated `ids`), for a page that leads with many; ids the catalog does not know are left out.",
+        "summary": "Get pictures for several listings",
+        "x-platform-visibility": "PUBLIC"
+      }
+    },
+    "/listing_shelves": {
+      "get": {
+        "tags": [
+          "Listings"
+        ],
+        "operationId": "listings.listShelves",
+        "parameters": [
+          {
+            "name": "listing_limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "description": "Listings on each shelf (1-50, default 12)",
+              "default": 12,
+              "examples": [
+                12
+              ],
+              "minimum": 1,
+              "maximum": 50
+            },
+            "required": false
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "description": "Shelves per page (1-20, default 6)",
+              "default": 6,
+              "examples": [
+                6
+              ],
+              "minimum": 1,
+              "maximum": 20
+            },
+            "required": false
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "description": "Pagination cursor from a previous response's `next_cursor`."
+            },
+            "required": false
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "A page of shelves",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingShelfList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiBadRequest"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiServiceUnavailable"
+                }
+              }
+            }
+          }
+        },
+        "description": "The rows of the catalog, each the first page of a `GET /v1/listings` query: `popular` (every app, strongest first), `trending` (fastest growing), then one per category. A shelf is listed only when it holds at least eight apps; shelves stand by the mean standing of their three strongest apps.",
+        "summary": "List listing shelves",
         "x-platform-visibility": "PUBLIC"
       }
     },
@@ -31182,6 +31454,85 @@
         ],
         "additionalProperties": false
       },
+      "ListingShelfList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListingShelf"
+            }
+          },
+          "has_more": {
+            "type": "boolean",
+            "description": "True if more shelves exist after this page."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opaque cursor for the next page, or null if no more pages."
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "ListingShelf": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ListingShelfKind"
+          },
+          "label": {
+            "type": "string"
+          },
+          "listing_query": {
+            "$ref": "#/components/schemas/ShelfListingQuery"
+          },
+          "listings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SoftwareListing"
+            }
+          },
+          "next_listings_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The `cursor` that continues the shelf on `GET /v1/listings` with `listing_query`, or null when the shelf shows all of it."
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "listing_query",
+          "listings",
+          "next_listings_cursor"
+        ],
+        "additionalProperties": false
+      },
       "SoftwareListing": {
         "type": "object",
         "properties": {
@@ -31211,6 +31562,28 @@
               },
               "name": {
                 "type": "string"
+              },
+              "logo_url": {
+                "type": "string"
+              },
+              "logo_source": {
+                "type": "string",
+                "enum": [
+                  "registry",
+                  "github",
+                  "website",
+                  "monogram"
+                ]
+              },
+              "github": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PublisherGitHub"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -31236,6 +31609,74 @@
             "additionalProperties": false
           },
           "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "icon_opaque": {
+            "type": "boolean"
+          },
+          "icon_wide": {
+            "type": "boolean"
+          },
+          "name_shared": {
+            "type": "boolean"
+          },
+          "banner_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "readme": {
+            "$ref": "#/components/schemas/ReadmeDocument"
+          },
+          "contents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListingContent"
+            }
+          },
+          "used_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "used_by_total": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ListingProject"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "other_packages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListingPackage"
+            }
+          },
+          "primary_package": {
+            "$ref": "#/components/schemas/PrimaryPackage"
+          },
+          "packaging_source_url": {
             "anyOf": [
               {
                 "type": "string"
@@ -31281,21 +31722,6 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
-          },
-          "gallery": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "caption": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "caption"
-              ],
-              "additionalProperties": false
             }
           },
           "related": {
@@ -31449,6 +31875,9 @@
               }
             ]
           },
+          "package_facts": {
+            "$ref": "#/components/schemas/ListingPackageFacts"
+          },
           "license": {
             "anyOf": [
               {
@@ -31504,7 +31933,6 @@
           "regions",
           "versions",
           "use_cases",
-          "gallery",
           "related",
           "where_it_runs",
           "information",
@@ -31617,6 +32045,67 @@
           "chart_ref",
           "chart",
           "version"
+        ],
+        "additionalProperties": false
+      },
+      "ListingPackageFacts": {
+        "type": "object",
+        "properties": {
+          "chart_version": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "released_at": {
+            "type": "string"
+          },
+          "signed": {
+            "type": "boolean"
+          },
+          "security_report": {
+            "$ref": "#/components/schemas/ListingSecurityReport"
+          },
+          "production_users": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false
+      },
+      "ListingSecurityReport": {
+        "type": "object",
+        "properties": {
+          "critical": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "high": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "medium": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "low": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "scanned_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "critical",
+          "high",
+          "medium",
+          "low"
         ],
         "additionalProperties": false
       },
@@ -31819,6 +32308,1069 @@
         ],
         "additionalProperties": false
       },
+      "PrimaryPackage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/PackageRule"
+          },
+          "over": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "reason",
+          "over"
+        ],
+        "additionalProperties": false
+      },
+      "PackageRule": {
+        "type": "string",
+        "enum": [
+          "maintained",
+          "official",
+          "verified_publisher",
+          "recently_released",
+          "most_starred_at_source",
+          "first_by_id"
+        ]
+      },
+      "ListingPackage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "official": {
+            "type": "boolean"
+          },
+          "verified_publisher": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stars": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deprecated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "publisher",
+          "source",
+          "official",
+          "verified_publisher",
+          "updated_at",
+          "stars"
+        ],
+        "additionalProperties": false
+      },
+      "ListingProject": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string"
+          },
+          "source_code_url": {
+            "type": "string"
+          },
+          "website_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stars": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "stars_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stars_last_30_days": {
+            "type": "number"
+          },
+          "growth": {
+            "type": "number"
+          },
+          "star_history": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "stars": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "at",
+                "stars"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pushed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "open_issues": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "latest_release": {
+            "type": "object",
+            "properties": {
+              "tag": {
+                "type": "string"
+              },
+              "published_at": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "tag",
+              "published_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "repository",
+          "source_code_url",
+          "website_url",
+          "stars",
+          "stars_per_day",
+          "topics",
+          "pushed_at"
+        ],
+        "additionalProperties": false
+      },
+      "ListingContent": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "chart_dependency"
+            ]
+          },
+          "ref": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "listing_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "ref"
+        ],
+        "additionalProperties": false
+      },
+      "ReadmeDocument": {
+        "type": "object",
+        "properties": {
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReadmeBlock"
+            }
+          }
+        },
+        "required": [
+          "blocks"
+        ],
+        "additionalProperties": false
+      },
+      "ReadmeBlock": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Heading"
+                ]
+              },
+              "level": {
+                "type": "number",
+                "enum": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6
+                ]
+              },
+              "content": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReadmeInline"
+                }
+              }
+            },
+            "required": [
+              "_tag",
+              "level",
+              "content"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Paragraph"
+                ]
+              },
+              "content": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReadmeInline"
+                }
+              }
+            },
+            "required": [
+              "_tag",
+              "content"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "CodeBlock"
+                ]
+              },
+              "language": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "meta": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "_tag",
+              "language",
+              "meta",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "List"
+                ]
+              },
+              "isOrdered": {
+                "type": "boolean"
+              },
+              "startNumber": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "_tag": {
+                        "type": "string",
+                        "enum": [
+                          "ListItem"
+                        ]
+                      },
+                      "blocks": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/ReadmeBlock"
+                        }
+                      }
+                    },
+                    "required": [
+                      "_tag",
+                      "blocks"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "_tag": {
+                      "type": "string",
+                      "enum": [
+                        "ListItem"
+                      ]
+                    },
+                    "blocks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ReadmeBlock"
+                      }
+                    }
+                  },
+                  "required": [
+                    "_tag",
+                    "blocks"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "_tag",
+              "isOrdered",
+              "startNumber",
+              "items"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Blockquote"
+                ]
+              },
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReadmeBlock"
+                }
+              }
+            },
+            "required": [
+              "_tag",
+              "blocks"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "ThematicBreak"
+                ]
+              }
+            },
+            "required": [
+              "_tag"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Table"
+                ]
+              },
+              "alignments": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "None",
+                    "Left",
+                    "Center",
+                    "Right"
+                  ]
+                }
+              },
+              "headerRow": {
+                "type": "object",
+                "properties": {
+                  "_tag": {
+                    "type": "string",
+                    "enum": [
+                      "TableRow"
+                    ]
+                  },
+                  "cells": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "_tag": {
+                          "type": "string",
+                          "enum": [
+                            "TableCell"
+                          ]
+                        },
+                        "content": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ReadmeInline"
+                          }
+                        }
+                      },
+                      "required": [
+                        "_tag",
+                        "content"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "_tag",
+                  "cells"
+                ],
+                "additionalProperties": false
+              },
+              "bodyRows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "_tag": {
+                      "type": "string",
+                      "enum": [
+                        "TableRow"
+                      ]
+                    },
+                    "cells": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "_tag": {
+                            "type": "string",
+                            "enum": [
+                              "TableCell"
+                            ]
+                          },
+                          "content": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/ReadmeInline"
+                            }
+                          }
+                        },
+                        "required": [
+                          "_tag",
+                          "content"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "_tag",
+                    "cells"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "_tag",
+              "alignments",
+              "headerRow",
+              "bodyRows"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ReadmeInline": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Text"
+                ]
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "_tag",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "InlineCode"
+                ]
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "_tag",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "HardBreak"
+                ]
+              }
+            },
+            "required": [
+              "_tag"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Emphasis"
+                ]
+              },
+              "content": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReadmeInline"
+                }
+              }
+            },
+            "required": [
+              "_tag",
+              "content"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Strong"
+                ]
+              },
+              "content": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReadmeInline"
+                }
+              }
+            },
+            "required": [
+              "_tag",
+              "content"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Strikethrough"
+                ]
+              },
+              "content": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReadmeInline"
+                }
+              }
+            },
+            "required": [
+              "_tag",
+              "content"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Link"
+                ]
+              },
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "content": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReadmeInline"
+                }
+              }
+            },
+            "required": [
+              "_tag",
+              "url",
+              "title",
+              "content"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Image"
+                ]
+              },
+              "url": {
+                "type": "string"
+              },
+              "alt": {
+                "type": "string"
+              },
+              "title": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "_tag",
+              "url",
+              "alt",
+              "title"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PublisherGitHub": {
+        "type": "object",
+        "properties": {
+          "login": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "organization",
+              "user"
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "website_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verified_domain": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "public_repos": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "followers": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "login",
+          "url",
+          "kind",
+          "name",
+          "bio",
+          "website_url",
+          "verified_domain",
+          "public_repos",
+          "followers"
+        ],
+        "additionalProperties": false
+      },
+      "ShelfListingQuery": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "order_by": {
+            "$ref": "#/components/schemas/SoftwareListingOrder_1"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SoftwareListingOrder_1": {
+        "type": "string",
+        "enum": [
+          "standing",
+          "trending"
+        ]
+      },
+      "ListingShelfKind": {
+        "type": "string",
+        "enum": [
+          "popular",
+          "trending",
+          "category"
+        ]
+      },
+      "ListingMediaBatch": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "listing_id": {
+                  "type": "string"
+                },
+                "media": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ListingMedia"
+                  }
+                }
+              },
+              "required": [
+                "listing_id",
+                "media"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "ListingMedia": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "screenshot",
+              "readme",
+              "cover"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "fit": {
+            "type": "string",
+            "enum": [
+              "billboard",
+              "gallery"
+            ]
+          },
+          "width": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "height": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "content": {
+            "type": "object",
+            "properties": {
+              "left": {
+                "type": "number"
+              },
+              "top": {
+                "type": "number"
+              },
+              "right": {
+                "type": "number"
+              },
+              "bottom": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "left",
+              "top",
+              "right",
+              "bottom"
+            ],
+            "additionalProperties": false
+          },
+          "caption": {
+            "type": "string"
+          },
+          "banner": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "url",
+          "fit",
+          "width",
+          "height",
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "ListingBatch": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SoftwareListing"
+            }
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "data",
+          "missing"
+        ],
+        "additionalProperties": false
+      },
+      "ListingMediaList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListingMedia"
+            }
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
       "SoftwareListingList": {
         "type": "object",
         "properties": {
@@ -31852,6 +33404,14 @@
           "next_cursor"
         ],
         "additionalProperties": false
+      },
+      "SoftwareListingOrder": {
+        "type": "string",
+        "enum": [
+          "standing",
+          "trending"
+        ],
+        "description": "`standing` (the default): strongest first. `trending`: only listings whose project's pace of GitHub stars is known (`project.stars_per_day`), fastest first."
       },
       "ResolvedImage": {
         "type": "object",
