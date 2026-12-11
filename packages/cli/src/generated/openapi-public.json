@@ -11479,7 +11479,7 @@
             }
           }
         },
-        "description": "Connected Clusters: a Helm command that installs or repairs the ClusterConnector with the access you grant. Each call invalidates the previous command.",
+        "description": "Attached Clusters: a Helm command that installs or repairs the ClusterConnector with the access you grant. Each call invalidates the previous command.",
         "summary": "Issue the ClusterConnector install command",
         "requestBody": {
           "content": {
