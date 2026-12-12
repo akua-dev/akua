@@ -20,7 +20,7 @@
 	},
 	"devDependencies": {
 		"@akua-dev/wasm-sandbox": "0.1.0",
-		"@effect/vitest": "4.1.4",
+		"@effect/vitest": "4.2.1",
 		"@types/bun": "1.4.1",
 		"smol-toml": "1.9.1",
 		"typescript": "^6.0.3",
@@ -31,7 +31,7 @@
 	},
 	"dependencies": {
 		"@akua-dev/sdk": "0.0.0-dev",
-		"@effect/platform-bun": "4.1.4",
-		"effect": "4.1.4"
+		"@effect/platform-bun": "4.2.1",
+		"effect": "4.2.1"
 	}
 }

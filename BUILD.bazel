@@ -16,7 +16,7 @@ exports_files(
         "MODULE.bazel",
         "bun.lock",
         "package.json",
-        "patches/effect@4.1.4.patch",
+        "patches/effect@4.2.1.patch",
         "toolchains.MODULE.bazel",
         "version.bzl",
     ],

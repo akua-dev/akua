@@ -6,10 +6,10 @@
 		"crates/wasm-sandbox"
 	],
 	"overrides": {
-		"@effect/platform-bun@4.1.4>@effect/platform-node-shared": "4.1.4"
+		"@effect/platform-bun@4.2.1>@effect/platform-node-shared": "4.2.1"
 	},
 	"patchedDependencies": {
-		"effect@4.1.4": "patches/effect@4.1.4.patch"
+		"effect@4.2.1": "patches/effect@4.2.1.patch"
 	},
 	"dependencies": {
 		"@akua-dev/cli": "0.0.0-dev"

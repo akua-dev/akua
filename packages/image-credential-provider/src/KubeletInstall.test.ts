@@ -40,9 +40,10 @@ it.effect('encodes a stage-specific config that the pinned kubelet schema decode
 	Effect.gen(function* () {
 		const registry = 'registry-preview.example.test:5443';
 		const yaml = renderCredentialProviderConfig(registry);
-		const actual = yield* Schema.decodeUnknownEffect(CredentialProviderConfig)(Yaml.parse(yaml), {
-			onExcessProperty: 'error'
-		});
+		const actual = yield* Schema.decodeUnknownEffect(CredentialProviderConfig)(
+			yield* Effect.fromResult(Yaml.parse(yaml)),
+			{ onExcessProperty: 'error' }
+		);
 		expect(actual).toEqual(credentialProviderConfig(registry));
 		expect(actual.providers?.[0]?.tokenAttributes).toEqual({
 			serviceAccountTokenAudience: registry,

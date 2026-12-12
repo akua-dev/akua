@@ -3,9 +3,9 @@
 
 import { Schema } from 'effect';
 
+export type KubeletConfiguration = { readonly ProviderID?: string };
 export const KubeletConfiguration = Schema.Struct({
 	ProviderID: Schema.optionalKey(Schema.String)
 });
-export type KubeletConfiguration = typeof KubeletConfiguration.Type;
 
 export const KubeletConfigurationSchemaVersion = '1.35.8' as const;

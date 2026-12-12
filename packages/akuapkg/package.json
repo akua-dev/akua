@@ -37,15 +37,15 @@
 		"bun": ">=1.4.4"
 	},
 	"devDependencies": {
-		"@effect/vitest": "4.1.4",
+		"@effect/vitest": "4.2.1",
 		"vitest": "5.0.2"
 	},
 	"dependencies": {
 		"@types/bun": "1.4.2",
 		"@akua-dev/wasm-sandbox": "0.1.0",
 		"@bjorn3/browser_wasi_shim": "0.4.2",
-		"@effect/platform-bun": "4.1.4",
-		"effect": "4.1.4",
+		"@effect/platform-bun": "4.2.1",
+		"effect": "4.2.1",
 		"isomorphic-git": "1.41.4",
 		"smol-toml": "1.9.1",
 		"yaml": "2.9.0"

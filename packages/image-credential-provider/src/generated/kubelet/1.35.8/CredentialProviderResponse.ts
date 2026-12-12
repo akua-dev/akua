@@ -3,11 +3,18 @@
 
 import { Schema } from 'effect';
 
-type AuthConfig = { readonly password?: string; readonly username?: string };
-const AuthConfig = Schema.Struct({
+export type AuthConfig = { readonly password?: string; readonly username?: string };
+export const AuthConfig = Schema.Struct({
 	password: Schema.optionalKey(Schema.String),
 	username: Schema.optionalKey(Schema.String)
 }).annotate({ identifier: 'AuthConfig' });
+export type CredentialProviderResponse = {
+	readonly apiVersion?: string;
+	readonly auth?: { readonly [x: string]: AuthConfig };
+	readonly cacheDuration?: string;
+	readonly cacheKeyType?: string;
+	readonly kind?: string;
+};
 export const CredentialProviderResponse = Schema.Struct({
 	apiVersion: Schema.optionalKey(Schema.String),
 	auth: Schema.optionalKey(Schema.Record(Schema.String, AuthConfig)),
@@ -15,6 +22,5 @@ export const CredentialProviderResponse = Schema.Struct({
 	cacheKeyType: Schema.optionalKey(Schema.String),
 	kind: Schema.optionalKey(Schema.String)
 });
-export type CredentialProviderResponse = typeof CredentialProviderResponse.Type;
 
 export const CredentialProviderResponseSchemaVersion = '1.35.8' as const;

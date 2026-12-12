@@ -9,12 +9,12 @@
 		"./generated/kubelet/*": "./src/generated/kubelet/*.ts"
 	},
 	"dependencies": {
-		"@effect/platform-bun": "4.1.4",
-		"effect": "4.1.4",
+		"@effect/platform-bun": "4.2.1",
+		"effect": "4.2.1",
 		"yaml": "2.9.0"
 	},
 	"devDependencies": {
-		"@effect/vitest": "4.1.4",
+		"@effect/vitest": "4.2.1",
 		"@types/node": "^24.10.0",
 		"vitest": "5.0.2"
 	}

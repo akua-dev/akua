@@ -35,10 +35,9 @@ const readWorkflow = Effect.fn('readWorkflow')(function* () {
 	const fs = yield* FileSystem.FileSystem;
 	const content = yield* fs.readFileString('../../.github/workflows/cli.yml');
 	return yield* Schema.decodeUnknownEffect(Workflow)(
-		yield* Effect.try({
-			try: () => Yaml.parse(content),
-			catch: (cause) => new Cause.UnknownError(cause)
-		})
+		yield* Effect.fromResult(Yaml.parse(content)).pipe(
+			Effect.mapError((cause) => new Cause.UnknownError(cause))
+		)
 	);
 });
 const Workflow = Schema.Struct({

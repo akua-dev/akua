@@ -3,6 +3,13 @@
 
 import { Schema } from 'effect';
 
+export type CredentialProviderRequest = {
+	readonly apiVersion?: string;
+	readonly image?: string;
+	readonly kind?: string;
+	readonly serviceAccountAnnotations?: { readonly [x: string]: string };
+	readonly serviceAccountToken?: string;
+};
 export const CredentialProviderRequest = Schema.Struct({
 	apiVersion: Schema.optionalKey(Schema.String),
 	image: Schema.optionalKey(Schema.String),
@@ -10,6 +17,5 @@ export const CredentialProviderRequest = Schema.Struct({
 	serviceAccountAnnotations: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 	serviceAccountToken: Schema.optionalKey(Schema.String)
 });
-export type CredentialProviderRequest = typeof CredentialProviderRequest.Type;
 
 export const CredentialProviderRequestSchemaVersion = '1.35.8' as const;

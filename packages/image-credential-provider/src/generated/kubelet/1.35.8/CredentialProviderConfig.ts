@@ -3,35 +3,35 @@
 
 import { Schema } from 'effect';
 
-type ExecEnvVar = { readonly name?: string; readonly value?: string };
-type ServiceAccountTokenAttributes = {
-	readonly cacheType?: string;
-	readonly optionalServiceAccountAnnotationKeys?: ReadonlyArray<string>;
-	readonly requireServiceAccount?: boolean;
-	readonly requiredServiceAccountAnnotationKeys?: ReadonlyArray<string>;
-	readonly serviceAccountTokenAudience?: string;
-};
-type CredentialProvider = {
-	readonly apiVersion?: string;
-	readonly args?: ReadonlyArray<string>;
-	readonly defaultCacheDuration?: string;
-	readonly env?: ReadonlyArray<ExecEnvVar>;
-	readonly matchImages?: ReadonlyArray<string>;
-	readonly name?: string;
-	readonly tokenAttributes?: ServiceAccountTokenAttributes;
-};
-const ExecEnvVar = Schema.Struct({
+export type ExecEnvVar = { readonly name?: string; readonly value?: string };
+export const ExecEnvVar = Schema.Struct({
 	name: Schema.optionalKey(Schema.String),
 	value: Schema.optionalKey(Schema.String)
 }).annotate({ identifier: 'ExecEnvVar' });
-const ServiceAccountTokenAttributes = Schema.Struct({
+export type ServiceAccountTokenAttributes = {
+	readonly cacheType?: string;
+	readonly optionalServiceAccountAnnotationKeys?: globalThis.ReadonlyArray<string>;
+	readonly requireServiceAccount?: boolean;
+	readonly requiredServiceAccountAnnotationKeys?: globalThis.ReadonlyArray<string>;
+	readonly serviceAccountTokenAudience?: string;
+};
+export const ServiceAccountTokenAttributes = Schema.Struct({
 	cacheType: Schema.optionalKey(Schema.String),
 	optionalServiceAccountAnnotationKeys: Schema.optionalKey(Schema.Array(Schema.String)),
 	requireServiceAccount: Schema.optionalKey(Schema.Boolean),
 	requiredServiceAccountAnnotationKeys: Schema.optionalKey(Schema.Array(Schema.String)),
 	serviceAccountTokenAudience: Schema.optionalKey(Schema.String)
 }).annotate({ identifier: 'ServiceAccountTokenAttributes' });
-const CredentialProvider = Schema.Struct({
+export type CredentialProvider = {
+	readonly apiVersion?: string;
+	readonly args?: globalThis.ReadonlyArray<string>;
+	readonly defaultCacheDuration?: string;
+	readonly env?: globalThis.ReadonlyArray<ExecEnvVar>;
+	readonly matchImages?: globalThis.ReadonlyArray<string>;
+	readonly name?: string;
+	readonly tokenAttributes?: ServiceAccountTokenAttributes;
+};
+export const CredentialProvider = Schema.Struct({
 	apiVersion: Schema.optionalKey(Schema.String),
 	args: Schema.optionalKey(Schema.Array(Schema.String)),
 	defaultCacheDuration: Schema.optionalKey(Schema.String),
@@ -40,11 +40,15 @@ const CredentialProvider = Schema.Struct({
 	name: Schema.optionalKey(Schema.String),
 	tokenAttributes: Schema.optionalKey(ServiceAccountTokenAttributes)
 }).annotate({ identifier: 'CredentialProvider' });
+export type CredentialProviderConfig = {
+	readonly apiVersion?: string;
+	readonly kind?: string;
+	readonly providers?: globalThis.ReadonlyArray<CredentialProvider>;
+};
 export const CredentialProviderConfig = Schema.Struct({
 	apiVersion: Schema.optionalKey(Schema.String),
 	kind: Schema.optionalKey(Schema.String),
 	providers: Schema.optionalKey(Schema.Array(CredentialProvider))
 });
-export type CredentialProviderConfig = typeof CredentialProviderConfig.Type;
 
 export const CredentialProviderConfigSchemaVersion = '1.35.8' as const;

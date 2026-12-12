@@ -3,11 +3,15 @@
 
 import { Schema } from 'effect';
 
+export type KubeletFlags = {
+	readonly HostnameOverride?: string;
+	readonly ImageCredentialProviderBinDir?: string;
+	readonly ImageCredentialProviderConfigPath?: string;
+};
 export const KubeletFlags = Schema.Struct({
 	HostnameOverride: Schema.optionalKey(Schema.String),
 	ImageCredentialProviderBinDir: Schema.optionalKey(Schema.String),
 	ImageCredentialProviderConfigPath: Schema.optionalKey(Schema.String)
 });
-export type KubeletFlags = typeof KubeletFlags.Type;
 
 export const KubeletFlagsSchemaVersion = '1.35.8' as const;

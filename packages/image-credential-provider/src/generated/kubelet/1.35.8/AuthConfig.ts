@@ -3,10 +3,10 @@
 
 import { Schema } from 'effect';
 
+export type AuthConfig = { readonly password?: string; readonly username?: string };
 export const AuthConfig = Schema.Struct({
 	password: Schema.optionalKey(Schema.String),
 	username: Schema.optionalKey(Schema.String)
 });
-export type AuthConfig = typeof AuthConfig.Type;
 
 export const AuthConfigSchemaVersion = '1.35.8' as const;
