@@ -31545,6 +31545,12 @@
           "id": {
             "type": "string"
           },
+          "coordinates": {
+            "$ref": "#/components/schemas/ListingCoordinates"
+          },
+          "listed": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -31653,6 +31659,12 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "used_by_listings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListingReference"
             }
           },
           "used_by_total": {
@@ -31924,6 +31936,7 @@
         "required": [
           "kind",
           "id",
+          "coordinates",
           "name",
           "tagline",
           "description",
@@ -32387,6 +32400,9 @@
           },
           "deprecated": {
             "type": "boolean"
+          },
+          "coordinates": {
+            "$ref": "#/components/schemas/ListingCoordinates"
           }
         },
         "required": [
@@ -32400,6 +32416,35 @@
           "stars"
         ],
         "additionalProperties": false
+      },
+      "ListingCoordinates": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ListingSource"
+          },
+          "namespace": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "namespace",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "ListingSource": {
+        "type": "string",
+        "enum": [
+          "artifacthub",
+          "dockerhub",
+          "quay",
+          "ecr"
+        ]
       },
       "ListingProject": {
         "type": "object",
@@ -32527,6 +32572,22 @@
         ],
         "additionalProperties": false
       },
+      "ListingReference": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "coordinates": {
+            "$ref": "#/components/schemas/ListingCoordinates"
+          }
+        },
+        "required": [
+          "id",
+          "coordinates"
+        ],
+        "additionalProperties": false
+      },
       "ListingContent": {
         "type": "object",
         "properties": {
@@ -32545,6 +32606,9 @@
           },
           "listing_id": {
             "type": "string"
+          },
+          "listing_coordinates": {
+            "$ref": "#/components/schemas/ListingCoordinates"
           }
         },
         "required": [
