@@ -31637,6 +31637,9 @@
               }
             ]
           },
+          "banner_in_readme": {
+            "type": "boolean"
+          },
           "readme": {
             "$ref": "#/components/schemas/ReadmeDocument"
           },
@@ -33030,7 +33033,8 @@
                 ]
               },
               "url": {
-                "type": "string"
+                "type": "string",
+                "description": "An absolute http(s) address"
               },
               "title": {
                 "anyOf": [
@@ -33067,7 +33071,8 @@
                 ]
               },
               "url": {
-                "type": "string"
+                "type": "string",
+                "description": "The picture at its own address on this API: `/v1/listings/{id}/readme_images/{position}`"
               },
               "alt": {
                 "type": "string"
