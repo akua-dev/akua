@@ -8734,7 +8734,7 @@
             }
           }
         },
-        "description": "Up to 50 listings in one answer (comma-separated `ids`), in the order asked and each as a list shows it (no README, contents or users), for a page that names many, such as what a package is made of and what uses it; ids the catalog does not know are named in `missing`.",
+        "description": "Up to 50 listings in one answer (comma-separated `ids`), in the order asked and each as a list shows it (no README, contents or users), for a page that names many, such as what a package is made of and what uses it; ids the catalog does not know are named in `missing`, and ids whose source does not answer now in `unreachable` (ask for them again later).",
         "summary": "Get several listings",
         "x-platform-visibility": "PUBLIC"
       }
@@ -33396,6 +33396,12 @@
             }
           },
           "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unreachable": {
             "type": "array",
             "items": {
               "type": "string"
