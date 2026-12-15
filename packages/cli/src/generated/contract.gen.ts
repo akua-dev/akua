@@ -3729,7 +3729,7 @@ export const contract: ApiContract = {
 						],
 						"additionalProperties": false
 					},
-					"description": "Prefilled and locked inputs, by JSON pointer into the version's values schema. An input marked sensitive (`x-ui.sensitive`) must be a locked string; Akua keeps it in the Offer's own vault and never shows it again."
+					"description": "Prefilled and locked inputs, by JSON pointer into the version's values schema. An input marked sensitive (`x-ui.sensitive`, `writeOnly`, or a password `format` or `x-ui.widget`) must be a locked string; Akua keeps it in the Offer's own vault and never shows it again. An object or list that holds a sensitive value is refused."
 				},
 				"max_redemptions": {
 					"type": "integer",
