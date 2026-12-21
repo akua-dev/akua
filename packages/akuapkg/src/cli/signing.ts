@@ -1,4 +1,4 @@
-import { Config, Effect, FileSystem, Option, Schema } from "effect"
+import { Config, Effect, FileSystem, Option, Redacted, Schema } from "effect"
 import { osMessage } from "../errors"
 import { ExitCode, fail } from "../contract"
 import type { Lock } from "../lockfile"
@@ -9,9 +9,9 @@ import type { Lock } from "../lockfile"
  */
 
 /** `$AKUA_COSIGN_PASSPHRASE`: never a flag, so it never reaches `ps` or shell history. */
-export const cosignPassphrase = Config.option(Config.String("AKUA_COSIGN_PASSPHRASE")).pipe(
-  Effect.map(Option.filter((value) => value !== "")),
-  Effect.orElseSucceed(() => Option.none<string>())
+export const cosignPassphrase = Config.option(Config.Redacted("AKUA_COSIGN_PASSPHRASE")).pipe(
+  Effect.map(Option.filter((value) => Redacted.value(value) !== "")),
+  Effect.orElseSucceed(() => Option.none<Redacted.Redacted<string>>())
 )
 
 /** `<tarball>.akuasig`: an offline signature waiting for `push --sig`. */

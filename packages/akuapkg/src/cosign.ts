@@ -1,4 +1,4 @@
-import { Bytes, Effect, Option, Schema } from "effect"
+import { Bytes, Effect, Option, Redacted, Schema } from "effect"
 import { sha256 } from "./downloads"
 
 /**
@@ -189,7 +189,7 @@ const failureDetail = (cause: unknown) => cause instanceof Error ? cause.message
  * Decrypt a PKCS#8 `EncryptedPrivateKeyInfo` (RFC 5958) protected with
  * PBES2: PBKDF2 (HMAC-SHA-1/256/384/512) and AES-CBC, what OpenSSL writes.
  */
-const decryptPkcs8 = Effect.fnUntraced(function*(der: Uint8Array, passphrase: string) {
+const decryptPkcs8 = Effect.fnUntraced(function*(der: Uint8Array, passphrase: Redacted.Redacted<string>) {
   const [algorithm, encrypted] = children(tlv(der, 0).contents)
   const [scheme, params] = children(algorithm?.contents ?? new Uint8Array())
   if (scheme === undefined || hex(scheme.contents) !== OID.pbes2 || params === undefined) {
@@ -213,7 +213,7 @@ const decryptPkcs8 = Effect.fnUntraced(function*(der: Uint8Array, passphrase: st
   const webCrypto = <A>(run: () => Promise<A>) =>
     Effect.tryPromise({ try: run, catch: (cause) => invalidKey(`decrypt: ${failureDetail(cause)}`) })
   const base = yield* webCrypto(() =>
-    crypto.subtle.importKey("raw", encoder.encode(passphrase), "PBKDF2", false, ["deriveKey"])
+    crypto.subtle.importKey("raw", encoder.encode(Redacted.value(passphrase)), "PBKDF2", false, ["deriveKey"])
   )
   const key = yield* webCrypto(() =>
     crypto.subtle.deriveKey(
@@ -236,7 +236,7 @@ const pemBlock = (pem: string, label: string) => {
 }
 
 /** A PKCS#8 P-256 private key (plain, or encrypted with `passphrase`) as a WebCrypto signing key. */
-const signingKey = Effect.fnUntraced(function*(privateKeyPem: string, passphrase: Option.Option<string>) {
+const signingKey = Effect.fnUntraced(function*(privateKeyPem: string, passphrase: Option.Option<Redacted.Redacted<string>>) {
   const encrypted = pemBlock(privateKeyPem, "ENCRYPTED PRIVATE KEY")
   let pkcs8: Uint8Array
   if (encrypted !== undefined) {
@@ -260,7 +260,7 @@ const signingKey = Effect.fnUntraced(function*(privateKeyPem: string, passphrase
 export const signKeyed = Effect.fn("signKeyed")(function*(
   privateKeyPem: string,
   payload: Uint8Array,
-  passphrase: Option.Option<string>
+  passphrase: Option.Option<Redacted.Redacted<string>>
 ) {
   const key = yield* signingKey(privateKeyPem, passphrase)
   const raw = yield* Effect.tryPromise({
@@ -284,7 +284,7 @@ export const signDsse = Effect.fn("signDsse")(function*(
   privateKeyPem: string,
   payloadType: string,
   payload: Uint8Array,
-  passphrase: Option.Option<string>
+  passphrase: Option.Option<Redacted.Redacted<string>>
 ) {
   const sig = yield* signKeyed(privateKeyPem, dssePae(payloadType, payload), passphrase)
   return encoder.encode(JSON.stringify({ payloadType, payload: payload.toBase64(), signatures: [{ sig }] }))

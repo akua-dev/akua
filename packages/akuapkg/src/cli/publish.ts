@@ -163,7 +163,7 @@ export const publish = (context: VerbContext) =>
               )
             )
           )
-        const passphrase = Option.isSome(key) ? yield* cosignPassphrase : Option.none<string>()
+        const passphrase = Option.isSome(key) ? yield* cosignPassphrase : Option.none<Redacted.Redacted<string>>()
         const result = yield* Effect.gen(function*() {
           const registry = yield* OciRegistry
           const pushed = yield* registry.pushPackage({
