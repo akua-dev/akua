@@ -117,7 +117,9 @@ describe('Effect CLI runtime', () => {
 					removeToken: () => Effect.succeed(false),
 					readWorkspace: () => Effect.sync(Function.constUndefined),
 					saveWorkspace: () => Effect.void,
-					removeWorkspace: () => Effect.succeed(false)
+					removeWorkspace: () => Effect.succeed(false),
+					readClusterToken: () => Effect.succeedNone,
+					saveClusterToken: () => Effect.void
 				}),
 				TestClock.layer()
 			);

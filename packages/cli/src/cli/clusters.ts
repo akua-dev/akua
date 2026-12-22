@@ -1,4 +1,4 @@
-import { Effect, Option, Path, Schema, Stream } from 'effect';
+import { Clock, DateTime, Effect, Option, Path, Redacted, Schema, Stream } from 'effect';
 import { Argument, Command } from 'effect/cli';
 
 import { ApiClient } from '../api/client';
@@ -6,15 +6,18 @@ import type { ApiContract } from '../api/contract';
 import { OperationFailure } from '../api/failure';
 import { findOperation } from '../api/inputs';
 import { decodeRequest } from '../api/request';
-import { optionalEnv } from '../runtime/credentials';
+import { optionalEnv, resolveCredential } from '../runtime/credentials';
 import { type CliFailure } from '../runtime/effect-runtime';
 import { UsageFailure } from '../runtime/errors';
 import type { RenderEnvelope } from '../runtime/render';
 import {
+	type CachedClusterToken,
+	clusterTokenUsableUntil,
 	Console,
+	EpochSeconds,
 	Kubeconfig,
 	type KubeconfigFailure,
-	type SecureConfig
+	SecureConfig
 } from '../runtime/services';
 import { respond } from './invocation';
 import { failWorkspaceLookup, toCliFailure } from './operation-errors';
@@ -27,8 +30,9 @@ import { resolveWorkspaceId, selectWorkspace } from './workspace-context';
  * counterpart of `gcloud container clusters get-credentials` with the
  * `gke-gcloud-auth-plugin`. The kubeconfig holds no credential: kubectl runs
  * `akua clusters token`, which asks the API for a 15-minute token for the
- * signed-in person. Kubernetes checks the person's access with Akua on every
- * request, so removing their role ends it.
+ * signed-in person and caches it, as the GKE plugin does. Kubernetes checks
+ * the person's access with Akua on every request, so removing their role ends
+ * it whether or not the token is cached.
  */
 export function clusterCredentialCommands(contract: ApiContract) {
 	const cluster = Argument.String('cluster').pipe(Argument.withDescription('Cluster ID'));
@@ -40,7 +44,7 @@ export function clusterCredentialCommands(contract: ApiContract) {
 		})
 	).pipe(
 		Command.withDescription(
-			'Add a hosted cluster to your kubeconfig and switch kubectl to it (no credential is stored)'
+			'Add a hosted cluster to your kubeconfig and switch kubectl to it (the kubeconfig holds no credential)'
 		),
 		Command.withExamples([
 			{
@@ -77,7 +81,13 @@ const ClusterView = Schema.Struct({
 	workspace_id: Schema.String
 });
 const JoinInfo = Schema.Struct({ ca_certificate: Schema.String, api_endpoint: Schema.String });
-const AccessToken = Schema.Struct({ token: Schema.String, expires_at: Schema.Finite });
+const AccessToken = Schema.Struct({
+	token: Schema.RedactedFromValue(Schema.String),
+	expires_at: EpochSeconds
+});
+
+/** A cached token is used until this long before it expires, so kubectl never sends a dying one. */
+const renewBeforeSeconds = 60;
 
 /** One public operation's JSON answer, failing as that operation's command would. */
 const call = Effect.fnUntraced(function* <S extends Schema.Top>(
@@ -163,7 +173,7 @@ const writeCredentials = Effect.fnUntraced(function* (
 		.pipe(Effect.mapError(kubeconfigFailure(path)));
 	const lines = [
 		`Added ${cluster.name} (${cluster.id}) to ${path} as context ${name} and switched to it.`,
-		'kubectl asks Akua for a short-lived token on each use; nothing secret is stored.'
+		'The kubeconfig holds no credential: kubectl gets a 15-minute token from Akua, cached until shortly before it expires.'
 	];
 	return {
 		command: 'akua clusters get-credentials',
@@ -180,50 +190,120 @@ const execCredential = Effect.fnUntraced(function* (
 	flag: Option.Option<string>
 ): Effect.fn.Return<RenderEnvelope, CliFailure, ApiClient | SecureConfig> {
 	const workspaceId = yield* workspaceOf(contract, flag);
-	yield* requireClusterServer(contract, clusterId);
+	const target = yield* kubectlTarget;
+	const credential = yield* resolveCredential;
+	const config = yield* SecureConfig;
+	// No credential, no cache: the API call below explains how to sign in.
+	const cache = Option.zipWith(credential.configPath, credential.token, (path, account) => ({
+		path,
+		key: { account, workspaceId, clusterId }
+	}));
+	if (Option.isSome(cache)) {
+		const cached = yield* config.readClusterToken(cache.value.path, cache.value.key);
+		const now = yield* nowSeconds;
+		if (
+			Option.isSome(cached) &&
+			cached.value.issued_at <= now &&
+			now < clusterTokenUsableUntil(cached.value) - renewBeforeSeconds &&
+			sendsTo(target, cached.value.server)
+		)
+			return yield* execCredentialOutput(cached.value);
+	}
+	const info = yield* call(contract, 'clusters.getJoinInfo', { path: { id: clusterId } }, JoinInfo);
+	if (!sendsTo(target, info.api_endpoint))
+		return yield* new UsageFailure({
+			message: `kubectl asked for a token for ${Option.getOrElse(Option.flatten(target), () => 'an unnamed server')}, which is not the API of ${clusterId} (${info.api_endpoint}). Run akua clusters get-credentials ${clusterId} again.`
+		});
+	// Before the request, so the local lifetime never outlasts the API's.
+	const issuedAt = yield* nowSeconds;
 	const issued = yield* call(
 		contract,
 		'clusters.generateAccessToken',
 		{ path: { id: clusterId }, headers: { 'akua-context': workspaceId } },
 		AccessToken
 	);
+	const token = { ...issued, issued_at: issuedAt, server: info.api_endpoint };
+	// The API client reads the credential again for each request. A sign-in that
+	// finished meanwhile means the token may be someone else's: kubectl gets it,
+	// but it is never cached under the credential this run started with.
+	const after = yield* resolveCredential;
+	if (
+		Option.isSome(cache) &&
+		Option.contains(after.configPath, cache.value.path) &&
+		Option.exists(
+			after.token,
+			(account) => Redacted.value(account) === Redacted.value(cache.value.key.account)
+		)
+	)
+		// The cache only saves API calls: a token it cannot keep still goes to kubectl.
+		yield* config.saveClusterToken(cache.value.path, cache.value.key, token).pipe(Effect.ignore);
+	return yield* execCredentialOutput(token);
+});
+
+const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((millis) => millis / 1000));
+
+/** The exec credential protocol: exactly this JSON on stdout, in every output mode. */
+const execCredentialOutput = Effect.fnUntraced(function* (token: CachedClusterToken) {
+	// kubectl reuses the credential until this time, so it is the local bound, not the API's.
+	const expiry = DateTime.make(clusterTokenUsableUntil(token) * 1000);
+	// A totality guard: both times decode through EpochSeconds, so this never fails
+	// today, and it stays a typed failure rather than a throw if that ever changes.
+	if (Option.isNone(expiry))
+		return yield* new UsageFailure({
+			message: 'Akua returned a token expiry this CLI cannot represent; try again or update akua.'
+		});
 	const credential = {
 		apiVersion: execCredentialApiVersion,
 		kind: 'ExecCredential',
 		status: {
-			token: issued.token,
-			expirationTimestamp: new Date(issued.expires_at * 1000).toISOString()
+			token: Redacted.value(token.token),
+			expirationTimestamp: DateTime.formatIso(expiry.value)
 		}
 	};
 	return {
 		command: 'akua clusters token',
-		// The exec credential protocol: exactly this JSON on stdout, in every output mode.
 		bytes: Stream.make(new TextEncoder().encode(`${JSON.stringify(credential)}\n`))
-	};
+	} satisfies RenderEnvelope;
 });
 
 /**
- * kubectl names the server it will send the token to (`KUBERNETES_EXEC_INFO`).
+ * kubectl names the server it will send the token to (`KUBERNETES_EXEC_INFO`):
+ * some server, or some none when it named none. Run by hand, without kubectl,
+ * there is no target at all.
+ */
+const kubectlTarget: Effect.Effect<Option.Option<Option.Option<string>>> = optionalEnv(
+	'KUBERNETES_EXEC_INFO'
+).pipe(
+	Effect.map(
+		Option.map((raw) =>
+			Schema.decodeOption(ExecInfo)(raw).pipe(
+				Option.flatMap((info) => Option.fromUndefinedOr(info.spec.cluster?.server))
+			)
+		)
+	)
+);
+
+/**
  * A kubeconfig someone else wrote could point this Cluster's user at another
  * server to collect its token, so under kubectl the server must be the
- * Cluster's own API. Run by hand, without kubectl, there is no server to check.
+ * Cluster's own API, for a cached token as for a new one.
  */
-const requireClusterServer = Effect.fnUntraced(function* (
-	contract: ApiContract,
-	clusterId: string
-): Effect.fn.Return<void, CliFailure, ApiClient> {
-	const raw = yield* optionalEnv('KUBERNETES_EXEC_INFO');
-	if (Option.isNone(raw)) return;
-	const server = Schema.decodeOption(ExecInfo)(raw.value).pipe(
-		Option.flatMap((info) => Option.fromUndefinedOr(info.spec.cluster?.server))
-	);
-	const info = yield* call(contract, 'clusters.getJoinInfo', { path: { id: clusterId } }, JoinInfo);
-	const origin = (url: string) => URL.parse(url)?.origin;
-	if (Option.isNone(server) || origin(server.value) !== origin(info.api_endpoint))
-		return yield* new UsageFailure({
-			message: `kubectl asked for a token for ${Option.getOrElse(server, () => 'an unnamed server')}, which is not the API of ${clusterId} (${info.api_endpoint}). Run akua clusters get-credentials ${clusterId} again.`
-		});
-});
+const sendsTo = (target: Option.Option<Option.Option<string>>, apiEndpoint: string) =>
+	Option.match(target, {
+		onNone: () => true,
+		onSome: (server) => {
+			const named = Option.flatMap(server, httpsOrigin);
+			const own = httpsOrigin(apiEndpoint);
+			return Option.isSome(named) && Option.isSome(own) && named.value === own.value;
+		}
+	});
+
+/** An HTTPS URL's origin. Anything else names no server, so it matches none. */
+const httpsOrigin = (url: string) =>
+	Option.filter(
+		Option.fromNullishOr(URL.parse(url)),
+		(parsed) => parsed.protocol === 'https:'
+	).pipe(Option.map((parsed) => parsed.origin));
 
 const ExecInfo = Schema.fromJsonString(
 	Schema.Struct({

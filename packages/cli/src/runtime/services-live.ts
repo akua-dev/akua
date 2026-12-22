@@ -2,6 +2,7 @@ import { type HostAssets, runAkuapkgWith } from '@akua-dev/sdk/cli';
 import { constant as discardError } from 'effect/Function';
 import { BunCrypto, BunServices } from '@effect/platform-bun';
 import {
+	Clock,
 	Effect,
 	FileSystem,
 	Layer,
@@ -9,6 +10,7 @@ import {
 	Path,
 	PlatformError,
 	Predicate,
+	Redacted,
 	Schema,
 	Stdio,
 	Stream
@@ -22,7 +24,10 @@ import { InstallationLive } from './installation-live';
 import {
 	Browser,
 	BrowserFailure,
+	CachedClusterToken,
 	type CliServices,
+	type ClusterTokenKey,
+	clusterTokenUsableUntil,
 	Console,
 	Http,
 	HttpFailure,
@@ -43,6 +48,21 @@ import {
 const CONFIG_FILE_MODE = 0o600;
 const CONFIG_DIR_MODE = 0o700;
 const MAX_DEVICE_RESPONSE_SIZE = 16_384;
+/** Beside the config file, so a profile (`AKUA_CONFIG_DIR`) has its own cache. */
+const CLUSTER_TOKEN_FILE = 'cluster-tokens.json';
+
+/**
+ * One credential's cluster tokens, by `<workspace>/<cluster>`. `account` is
+ * the SHA-256 of the credential that obtained them: the CLI cannot name the
+ * account without asking the API, and one credential belongs to one account.
+ */
+const ClusterTokenFile = Schema.fromJsonString(
+	Schema.Struct({
+		account: Schema.String,
+		tokens: Schema.Record(Schema.String, CachedClusterToken)
+	})
+);
+type ClusterTokens = (typeof ClusterTokenFile.Type)['tokens'];
 
 /** The config file is not a JSON object. */
 class ConfigParseFailure extends Schema.TaggedError<
@@ -153,6 +173,7 @@ export const SecureConfigLayer = Layer.effect(
 		const fs = yield* FileSystem.FileSystem;
 		const path = yield* Path.Path;
 		const crypto = yield* SecureRandom.SecureRandom;
+		const digest = yield* Digest.Digest;
 
 		/** The config file as a JSON object; a missing file is an empty one. */
 		const readConfig = Effect.fnUntraced(function* (configPath: string) {
@@ -171,25 +192,48 @@ export const SecureConfigLayer = Layer.effect(
 			return value;
 		});
 
-		/** Atomic replace: a user-only temporary file renamed over the config. */
-		const writeConfig = Effect.fnUntraced(function* (
-			configPath: string,
-			config: Record<string, unknown>
-		) {
-			const directory = path.dirname(configPath);
-			const temporary = path.join(directory, `.config.json.${yield* crypto.uuidV4()}.tmp`);
+		/** Atomic replace: a user-only temporary file renamed over `file`. */
+		const writePrivate = Effect.fnUntraced(function* (file: string, text: string) {
+			const directory = path.dirname(file);
+			const temporary = path.join(
+				directory,
+				`.${path.basename(file)}.${yield* crypto.uuidV4()}.tmp`
+			);
 			yield* Effect.gen(function* () {
 				yield* fs.makeDirectory(directory, { recursive: true, mode: CONFIG_DIR_MODE });
 				yield* fs.chmod(directory, CONFIG_DIR_MODE);
-				yield* fs.writeFileString(temporary, `${JSON.stringify(config, null, 2)}\n`, {
-					mode: CONFIG_FILE_MODE,
-					flag: 'wx'
-				});
+				yield* fs.writeFileString(temporary, text, { mode: CONFIG_FILE_MODE, flag: 'wx' });
 				yield* fs.chmod(temporary, CONFIG_FILE_MODE);
-				yield* fs.rename(temporary, configPath);
-				yield* fs.chmod(configPath, CONFIG_FILE_MODE);
+				yield* fs.rename(temporary, file);
+				yield* fs.chmod(file, CONFIG_FILE_MODE);
 			}).pipe(Effect.ensuring(fs.remove(temporary, { force: true }).pipe(Effect.ignore)));
 		});
+
+		const writeConfig = (configPath: string, config: Record<string, unknown>) =>
+			writePrivate(configPath, `${JSON.stringify(config, null, 2)}\n`);
+
+		const clusterTokenFile = (configPath: string) =>
+			path.join(path.dirname(configPath), CLUSTER_TOKEN_FILE);
+
+		/** Signing in or out ends every cached cluster token, whoever's it was. */
+		const discardClusterTokens = (configPath: string) =>
+			fs.remove(clusterTokenFile(configPath), { force: true });
+
+		const entryOf = (key: ClusterTokenKey) => `${key.workspaceId}/${key.clusterId}`;
+		const accountOf = (key: ClusterTokenKey) =>
+			digest.digestHex(Digest.sha256, new TextEncoder().encode(Redacted.value(key.account)));
+
+		/**
+		 * The tokens this credential cached. A missing, unreadable or malformed
+		 * file, or another credential's, holds none: the caller asks the API.
+		 */
+		const readClusterTokens = (configPath: string, account: string): Effect.Effect<ClusterTokens> =>
+			fs.readFileString(clusterTokenFile(configPath)).pipe(
+				Effect.flatMap(Schema.decodeEffect(ClusterTokenFile)),
+				Effect.map((cache) => (cache.account === account ? cache.tokens : {})),
+				// Decoding diagnostics can quote a token; no part of a bad cache is kept.
+				Effect.orElseSucceed(() => ({}))
+			);
 
 		const failure =
 			(operation: SecureConfigFailure['operation'], configPath: string) => (cause: unknown) =>
@@ -215,6 +259,7 @@ export const SecureConfigLayer = Layer.effect(
 							token
 						}).pipe(Effect.as(cleared));
 					}),
+					Effect.tap(() => discardClusterTokens(configPath)),
 					Effect.mapError(failure('write', configPath))
 				),
 			removeToken: (configPath) =>
@@ -233,6 +278,7 @@ export const SecureConfigLayer = Layer.effect(
 							);
 						}
 					}),
+					Effect.tap(() => discardClusterTokens(configPath)),
 					Effect.mapError(failure('remove', configPath))
 				),
 			readWorkspace: (configPath) =>
@@ -255,7 +301,27 @@ export const SecureConfigLayer = Layer.effect(
 						return writeConfig(configPath, remaining).pipe(Effect.as(true));
 					}),
 					Effect.mapError(failure('remove', configPath))
-				)
+				),
+			readClusterToken: (configPath, key) =>
+				accountOf(key).pipe(
+					Effect.flatMap((account) => readClusterTokens(configPath, account)),
+					Effect.map((tokens) => Option.fromUndefinedOr(tokens[entryOf(key)]))
+				),
+			saveClusterToken: (configPath, key, token) =>
+				Effect.gen(function* () {
+					const account = yield* accountOf(key);
+					const now = (yield* Clock.currentTimeMillis) / 1000;
+					const kept = Object.fromEntries(
+						Object.entries(yield* readClusterTokens(configPath, account)).filter(
+							([, cached]) => cached.issued_at <= now && now < clusterTokenUsableUntil(cached)
+						)
+					);
+					const text = yield* Schema.encodeEffect(ClusterTokenFile)({
+						account,
+						tokens: { ...kept, [entryOf(key)]: token }
+					});
+					yield* writePrivate(clusterTokenFile(configPath), `${text}\n`);
+				}).pipe(Effect.mapError(failure('write', clusterTokenFile(configPath))))
 		});
 	})
 );

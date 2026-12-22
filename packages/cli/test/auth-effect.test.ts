@@ -38,7 +38,9 @@ const memoryConfig = (saved: Array<{ path: string; token: string }> = []) =>
 		removeToken: () => Effect.succeed(false),
 		readWorkspace: () => Effect.sync(Function.constUndefined),
 		saveWorkspace: () => Effect.void,
-		removeWorkspace: () => Effect.succeed(false)
+		removeWorkspace: () => Effect.succeed(false),
+		readClusterToken: () => Effect.succeedNone,
+		saveClusterToken: () => Effect.void
 	});
 
 describe('Effect auth command', () => {

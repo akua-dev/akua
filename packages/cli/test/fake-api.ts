@@ -49,6 +49,8 @@ export interface RunOptions {
 	readonly contract?: ApiContract;
 	readonly env?: Readonly<Record<string, string>>;
 	readonly api?: FakeApi;
+	/** Runs before the fake API answers, for what happens on this machine while a request is open. */
+	readonly whileRequesting?: (request: RecordedRequest) => Effect.Effect<void>;
 	readonly httpClientLayer?: Layer.Layer<HttpClient.HttpClient>;
 	/** `--input` sources by name (`-` is stdin). */
 	readonly inputs?: Readonly<Record<string, string>>;
@@ -128,6 +130,7 @@ export const runAkua = Effect.fnUntraced(function* (
 							})
 				};
 				yield* Ref.update(requests, (all) => [...all, recorded]);
+				if (options.whileRequesting) yield* options.whileRequesting(recorded);
 				const response = api(recorded);
 				if (response.transportFailure !== undefined) {
 					return yield* new HttpClientError.HttpClientError({

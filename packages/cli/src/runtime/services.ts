@@ -1,4 +1,4 @@
-import { Context, Effect, Option, Schema, type Stream } from 'effect';
+import { Context, Effect, Option, type Redacted, Schema, type Stream } from 'effect';
 import type { HttpClient } from 'effect/http';
 
 import type { ReleaseTarget } from '../../scripts/runtime/release-services';
@@ -87,9 +87,46 @@ export const StoredWorkspace = Schema.Struct({
 });
 export type StoredWorkspace = typeof StoredWorkspace.Type;
 
+/** Which cached cluster token: the Akua credential that obtained it, its Workspace and its Cluster. */
+export interface ClusterTokenKey {
+	/** The signed-in Akua credential; the cache stores only its SHA-256. */
+	readonly account: Redacted.Redacted<string>;
+	readonly workspaceId: string;
+	readonly clusterId: string;
+}
+
+/** Seconds since the epoch, within the dates a timestamp can name (to the end of year 9999). */
+export const EpochSeconds = Schema.Finite.check(
+	Schema.isBetween({ minimum: 0, maximum: 253_402_300_799 })
+);
+
+/** The longest an Akua cluster token lives. */
+export const clusterTokenLifetimeSeconds = 15 * 60;
+
+/** A short-lived Kubernetes token for one Cluster, as `akua clusters token` caches it. */
+export const CachedClusterToken = Schema.Struct({
+	token: Schema.RedactedFromValue(Schema.String),
+	/** When it expires, by the API's clock. */
+	expires_at: EpochSeconds,
+	/** When this machine asked for it, by this machine's clock. */
+	issued_at: EpochSeconds,
+	/** The Cluster's API server, checked when the token was issued. */
+	server: Schema.String
+});
+export type CachedClusterToken = typeof CachedClusterToken.Type;
+
 /**
- * The selected user-only config file. Writes are atomic and keep
- * keys this CLI version does not know.
+ * Until when this machine may use the token, by its own clock. `expires_at`
+ * is the API's clock: on a machine running behind, it would still lie ahead
+ * after the token expired, so the local issue time bounds it as well.
+ */
+export const clusterTokenUsableUntil = (token: CachedClusterToken) =>
+	Math.min(token.expires_at, token.issued_at + clusterTokenLifetimeSeconds);
+
+/**
+ * The selected user-only config file, and the cluster token cache beside it.
+ * Writes are atomic and keep keys this CLI version does not know. Saving or
+ * removing the credential discards every cached cluster token.
  */
 export class SecureConfig extends Context.Service<
 	SecureConfig,
@@ -109,6 +146,17 @@ export class SecureConfig extends Context.Service<
 			workspace: StoredWorkspace
 		) => Effect.Effect<void, SecureConfigFailure>;
 		readonly removeWorkspace: (path: string) => Effect.Effect<boolean, SecureConfigFailure>;
+		/** The cached token for this key. A missing, unreadable or malformed cache is a miss. */
+		readonly readClusterToken: (
+			path: string,
+			key: ClusterTokenKey
+		) => Effect.Effect<Option.Option<CachedClusterToken>>;
+		/** Caches the token, keeping the same credential's other usable tokens and nothing else. */
+		readonly saveClusterToken: (
+			path: string,
+			key: ClusterTokenKey,
+			token: CachedClusterToken
+		) => Effect.Effect<void, SecureConfigFailure>;
 	}
 >()('platform/cli/SecureConfig') {}
 
