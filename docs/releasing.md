@@ -23,6 +23,14 @@ The cluster agent and its embedded apply engine have their own OCI release versi
 
 Canonical automation opens a patch-version-only change daily when public source changed since the published release and Main's own CI check is successful. On-demand releases use the same change and landing path. A pending train change is reused; the train never updates Main or publishes a release directly.
 
+The publisher gives the GitHub Release no text. A release that removes or changes something users rely on has its text in `docs/releases/<version>.md`, reviewed with the version bump, removals first. Set it once the release is published; title and text stay editable, tag and assets do not:
+
+```sh
+gh release edit v<version> --repo akua-dev/akua --notes-file docs/releases/<version>.md
+```
+
+Do not create the draft yourself beforehand. The publisher stops when a release exists before its tag.
+
 The release consumer downloads and verifies every published asset, renders the `akuapkg` and `akua` formulas from the verified Homebrew manifests, and non-force publishes the canonical tap source plus those formulas to `akua-dev/homebrew-tap`. Formula audits and install tests belong to canonical Bazel CI; the public tap does not run GitHub Actions or accept direct source changes.
 
 A required Main verification stage then checks the public tag, all twenty-six downloaded assets and hashes, both manifests' version, source and fixed projection provenance, and both formulas at the exact published tap commit. It installs and smokes the native CLI archive, including a real `akua pkg init`, `check` and `render` flow with pinned offline dependencies. A mismatch fails Main before delivery; verification is not a manual release step.
